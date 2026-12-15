@@ -442,6 +442,7 @@
     margin-top: 3px;
   }
 
+  .step-content { min-width: 0; }
   .step-content h4 { font-size: 0.9rem; font-weight: 500; color: var(--cream); margin-bottom: 6px; }
   .step-content p { font-size: 0.83rem; margin: 0 0 6px; }
 
@@ -665,15 +666,15 @@
     <h1>Kolam & Kaleidoscope<br><span>Designer with Chitra</span></h1>
 
     <p class="hero-sub">
-      A voice-enabled, AI-assisted web app for creating, transforming, and analyzing
+      A voice-enabled web app for creating, transforming, and analyzing
       traditional South Indian Kolam patterns — made accessible to everyone.
     </p>
 
     <div class="hero-links">
-      <a href="https://lnkd.in/dF__qkXs" class="btn btn-primary" target="_blank">
+      <a href="https://github.com/rajmodi262/Kolam-and-Kaleidoscope-Designer-with-Chitra" class="btn btn-primary" target="_blank">
         ⬡ GitHub Repository
       </a>
-      <a href="https://lnkd.in/dwqXN3cP" class="btn btn-outline" target="_blank">
+      <a href="https://youtu.be/GzkkZTPOMR0" class="btn btn-outline" target="_blank">
         ▶ Watch Demo
       </a>
     </div>
@@ -723,7 +724,7 @@
   <section class="section" id="overview">
     <p class="section-label">What It Does</p>
     <h2 class="section-title">Project Overview</h2>
-    <p>Kolam is a traditional South Indian art form — intricate geometric patterns drawn at dawn with rice flour at home thresholds. This project digitizes, preserves, and extends that heritage using modern machine learning, computer vision, and speech technology.</p>
+    <p>Kolam is a traditional South Indian art form — intricate geometric patterns drawn at dawn with rice flour at home thresholds. This project digitizes, preserves, and extends that heritage using computer vision, generative geometry, and speech technology.</p>
     <p>Built as a multi-mode Streamlit web app, it lets you load, draw, upload, or conversationally generate Kolam patterns — and analyze the deep mathematics hiding within each one.</p>
   </section>
 
@@ -736,17 +737,17 @@
       <div class="feature-card">
         <span class="feature-icon">🎙️</span>
         <h4>Chitra Voice Assistant</h4>
-        <p>Full natural language interaction with 50+ voice commands, spoken feedback via Google TTS, and a text-chat fallback.</p>
+        <p>Control the app with dozens of voice commands, spoken feedback via Google TTS, and a text-chat fallback.</p>
       </div>
       <div class="feature-card">
         <span class="feature-icon">♿</span>
         <h4>Conversational Drawing</h4>
-        <p>Visually impaired users can say "draw a big circle in the center" and Chitra draws it — no mouse needed.</p>
+        <p>Visually impaired users can say "draw a big red circle in the center" and Chitra draws it — no mouse needed.</p>
       </div>
       <div class="feature-card">
         <span class="feature-icon">✨</span>
         <h4>Generative Design</h4>
-        <p>AI-powered generation of new Kolam patterns from symmetry, complexity, and style parameters.</p>
+        <p>Generates traditional sikku kolams: one unbroken line looping around a grid of dots. Three more styles decorate an existing pattern.</p>
       </div>
       <div class="feature-card">
         <span class="feature-icon">👁️</span>
@@ -756,12 +757,12 @@
       <div class="feature-card">
         <span class="feature-icon">📐</span>
         <h4>Mathematical Analysis</h4>
-        <p>Euler characteristic, topological analysis, graph theory via NetworkX, and symmetry order detection.</p>
+        <p>Euler characteristic, topological analysis, graph theory, and symmetry order detection.</p>
       </div>
       <div class="feature-card">
         <span class="feature-icon">🌈</span>
         <h4>Kaleidoscope Tool</h4>
-        <p>An embedded HTML5 canvas with 8-fold symmetry, glow effects, rainbow mode, and touch support.</p>
+        <p>An embedded HTML5 canvas with 8-fold symmetry, glow effects, rainbow mode, and touch support. Send your art straight to the analysis.</p>
       </div>
       <div class="feature-card">
         <span class="feature-icon">💾</span>
@@ -802,7 +803,7 @@
         <div class="mode-num">III</div>
         <div>
           <p class="mode-title">Draw Freehand</p>
-          <p class="mode-desc">Draw directly on an interactive canvas. Optionally overlay a reference image for tracing. Apply the neon glow effect for a stunning visual finish.</p>
+          <p class="mode-desc">Draw directly on an interactive canvas. Optionally show a reference image with the canvas. Apply the neon glow effect for a stunning visual finish.</p>
         </div>
       </div>
       <div class="mode-item">
@@ -816,14 +817,14 @@
         <div class="mode-num">V</div>
         <div>
           <p class="mode-title">Conversational Drawing <span style="font-size:10px;color:var(--rust);background:rgba(192,85,42,0.12);border-radius:4px;padding:2px 7px;margin-left:4px;font-family:'DM Mono',monospace">Accessibility</span></p>
-          <p class="mode-desc">Tell Chitra what to draw using natural speech. Designed for visually impaired users — pure voice, zero pointing device required.</p>
+          <p class="mode-desc">Tell Chitra what to draw using natural speech, and ask her to describe your drawing. Designed for visually impaired users — pure voice, zero pointing device required.</p>
         </div>
       </div>
       <div class="mode-item">
         <div class="mode-num">VI</div>
         <div>
-          <p class="mode-title">Generative Design <span style="font-size:10px;color:var(--gold);background:rgba(232,168,76,0.1);border-radius:4px;padding:2px 7px;margin-left:4px;font-family:'DM Mono',monospace">AI-Powered</span></p>
-          <p class="mode-desc">Tweak symmetry, complexity, and style sliders, then click "Generate". The algorithm creates entirely new Kolam designs using B-spline interpolation and rotational math.</p>
+          <p class="mode-title">Generative Design <span style="font-size:10px;color:var(--gold);background:rgba(232,168,76,0.1);border-radius:4px;padding:2px 7px;margin-left:4px;font-family:'DM Mono',monospace">Algorithmic</span></p>
+          <p class="mode-desc">Choose the number of dots, a diamond or square layout, and the complexity, then click "Generate" for a new one-line sikku kolam. The loopy, spiky and floral styles rotate and decorate your current pattern instead.</p>
         </div>
       </div>
     </div>
@@ -832,9 +833,9 @@
   <!-- ───────────── CHITRA ───────────── -->
   <section class="section" id="chitra">
     <p class="section-label">Voice Assistant</p>
-    <h2 class="section-title">Chitra — Your AI Companion</h2>
-    <p>Chitra is the soul of this app. A personal voice assistant with an Indian English female voice (via Google TTS <code style="font-family:'DM Mono',monospace;font-size:0.85em;color:var(--gold-light);background:rgba(232,168,76,0.07);padding:1px 6px;border-radius:4px">tld='co.in'</code>), she processes speech with Google Speech Recognition and a Sphinx offline fallback — meaning she works without internet when needed.</p>
-    <p>Every action in the app is accessible via voice command, and every Chitra response is simultaneously displayed as text <em>and</em> spoken aloud — audio plays in a background thread so the UI never freezes.</p>
+    <h2 class="section-title">Chitra — Your Voice Companion</h2>
+    <p>Chitra is the soul of this app. A personal voice assistant with an Indian English female voice (via Google TTS <code style="font-family:'DM Mono',monospace;font-size:0.85em;color:var(--gold-light);background:rgba(232,168,76,0.07);padding:1px 6px;border-radius:4px">tld='co.in'</code>), she processes speech with Google Speech Recognition — so her voice features need an internet connection. Typed commands work without one.</p>
+    <p>Modes, patterns, transformations, analysis, and generation can all be controlled by voice or typed command, and Chitra's responses are displayed as text <em>and</em> spoken aloud in your browser.</p>
   </section>
 
   <div class="divider"><span class="divider-icon">◆</span></div>
@@ -850,18 +851,14 @@
       <span class="tech-pill"><span class="tag">Voice In</span>SpeechRecognition</span>
       <span class="tech-pill"><span class="tag">Voice Out</span>gTTS</span>
       <span class="tech-pill"><span class="tag">Mic</span>streamlit-mic-recorder</span>
-      <span class="tech-pill"><span class="tag">Audio</span>playsound 1.2.2</span>
       <span class="tech-pill"><span class="tag">CV</span>OpenCV</span>
       <span class="tech-pill"><span class="tag">Skeleton</span>scikit-image</span>
       <span class="tech-pill"><span class="tag">Math</span>NumPy · SciPy</span>
-      <span class="tech-pill"><span class="tag">Graph</span>NetworkX*</span>
       <span class="tech-pill"><span class="tag">Vector</span>svgwrite*</span>
       <span class="tech-pill"><span class="tag">Viz</span>Matplotlib</span>
-      <span class="tech-pill"><span class="tag">Images</span>Pillow</span>
-      <span class="tech-pill"><span class="tag">HTML</span>streamlit.components.v1</span>
       <span class="tech-pill"><span class="tag">Core</span>Python 3.x</span>
     </div>
-    <p style="font-size:0.8rem;margin-top:12px">* Optional — the app gracefully disables NetworkX and svgwrite features if not installed.</p>
+    <p style="font-size:0.8rem;margin-top:12px">* Optional — SVG export is turned off if svgwrite is not installed.</p>
   </section>
 
   <!-- ───────────── INSTALL ───────────── -->
@@ -873,27 +870,14 @@
       <div class="step">
         <div class="step-content">
           <h4>Clone the repository</h4>
-          <pre><span class="cmd">git clone</span> <span class="arg">https://github.com/your-username/Kolam-and-Kaleidoscope-Designer-with-Chitra.git</span>
+          <pre><span class="cmd">git clone</span> <span class="arg">https://github.com/rajmodi262/Kolam-and-Kaleidoscope-Designer-with-Chitra.git</span>
 <span class="cmd">cd</span> Kolam-and-Kaleidoscope-Designer-with-Chitra</pre>
         </div>
       </div>
       <div class="step">
         <div class="step-content">
           <h4>Install dependencies</h4>
-          <pre><span class="cmd">pip install</span> <span class="arg">streamlit opencv-python scikit-image scipy networkx \
-            streamlit-mic-recorder SpeechRecognition gtts playsound==1.2.2 \
-            svgwrite matplotlib streamlit-drawable-canvas Pillow</span></pre>
-        </div>
-      </div>
-      <div class="step">
-        <div class="step-content">
-          <h4>Update image paths in kolam.py</h4>
-          <pre><span class="comment"># In kolam.py, ensure the paths point to the same folder:</span>
-PREMADE_PATTERNS = {
-    <span class="arg">"Simple Kolam"</span>: <span class="arg">"simple kolam.jpg"</span>,
-    <span class="arg">"Lotus Kolam"</span>:  <span class="arg">"lotus kolam.jpg"</span>,
-    <span class="arg">"Star Kolam"</span>:   <span class="arg">"star kolam.jpg"</span>
-}</pre>
+          <pre><span class="cmd">pip install</span> <span class="arg">-r requirements.txt</span></pre>
         </div>
       </div>
       <div class="step">
@@ -981,11 +965,8 @@ PREMADE_PATTERNS = {
     <div class="two-col">
       <div class="sub-card">
         <h4>⚠ Current Limitations</h4>
-        <div class="item-row"><div class="item-dot"></div><p>Hardcoded Windows absolute paths — must be updated manually</p></div>
-        <div class="item-row"><div class="item-dot"></div><p>playsound 1.2.2 may have issues on Linux/Mac</p></div>
         <div class="item-row"><div class="item-dot"></div><p>Google TTS & SR require an active internet connection</p></div>
-        <div class="item-row"><div class="item-dot"></div><p>Kaleidoscope output can't yet be fed into the analysis pipeline</p></div>
-        <div class="item-row"><div class="item-dot"></div><p>Conversational drawing supports only circle, square, and line</p></div>
+        <div class="item-row"><div class="item-dot"></div><p>Conversational drawing supports only circles, squares, triangles, stars, and lines</p></div>
       </div>
       <div class="sub-card">
         <h4>🚀 Future Scope</h4>
@@ -994,7 +975,6 @@ PREMADE_PATTERNS = {
         <div class="item-row"><div class="item-dot"></div><p>Streamlit Cloud / Hugging Face Spaces deployment</p></div>
         <div class="item-row"><div class="item-dot"></div><p>Community gallery and pattern sharing</p></div>
         <div class="item-row"><div class="item-dot"></div><p>More generative styles: mandala, spiral, geometric mesh</p></div>
-        <div class="item-row"><div class="item-dot"></div><p>Color-aware conversational drawing ("draw a red circle")</p></div>
       </div>
     </div>
   </section>
@@ -1024,8 +1004,8 @@ PREMADE_PATTERNS = {
     </svg>
     <p>Developed with ❤️ by <strong style="color:var(--gold-dim)">Team BrainChain</strong> · MIT World Peace University</p>
     <p style="margin-top:6px">
-      <a href="https://lnkd.in/dF__qkXs">GitHub</a> &nbsp;·&nbsp;
-      <a href="https://lnkd.in/dwqXN3cP">Demo Video</a> &nbsp;·&nbsp;
+      <a href="https://github.com/rajmodi262/Kolam-and-Kaleidoscope-Designer-with-Chitra">GitHub</a> &nbsp;·&nbsp;
+      <a href="https://youtu.be/GzkkZTPOMR0">Demo Video</a> &nbsp;·&nbsp;
       <span>Educational & Research Use</span>
     </p>
   </div>

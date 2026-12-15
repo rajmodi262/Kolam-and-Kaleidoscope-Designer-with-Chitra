@@ -47,8 +47,8 @@ Each design is generated using these core CS principles:
 
 ### 🔗 Links
 
-
-- 🎥 **Project Demo Video:** [https://lnkd.in/dwqXN3cP](https://lnkd.in/dwqXN3cP)
+- 📁 **LinkedIn Post:** [https://lnkd.in/dF__qkXs](https://www.linkedin.com/feed/update/urn:li:activity:7411678956329844736/)
+- 🎥 **Project Demo Video:** [https://lnkd.in/dwqXN3cP](https://youtu.be/GzkkZTPOMR0?si=urTMvsCOLV3l-yqK)
 
 > 👆 Click the **Project Demo** link above to watch the full working demonstration of the Kolam & Kaleidoscope Designer with Chitra.
 
@@ -79,7 +79,7 @@ Each design is generated using these core CS principles:
 
 ## 📖 Project Overview
 
-**Kolam** is a traditional South Indian art form from Tamil Nadu where intricate geometric patterns are drawn with rice flour, primarily at home thresholds each morning. This project digitizes, preserves, and extends that art form with modern machine learning, computer vision, and speech technology.
+**Kolam** is a traditional South Indian art form from Tamil Nadu where intricate geometric patterns are drawn with rice flour, primarily at home thresholds each morning. This project digitizes, preserves, and extends that art form with modern computer vision and speech technology.
 
 The application is built as a **multi-mode Streamlit web app** that allows users to:
 - Load, draw, upload, or conversationally create Kolam patterns
@@ -95,9 +95,9 @@ The application is built as a **multi-mode Streamlit web app** that allows users
 - **6 distinct creation modes**: Predefined, Upload, Freehand, Kaleidoscope, Conversational, and Generative Design
 - **Chitra Voice Assistant**: Full natural language interaction, voice command processing, and spoken audio feedback via Google TTS
 - **Conversational Drawing**: Visually impaired users can say "draw a big circle in the center" and Chitra draws it
-- **Generative Design**: Algorithmically generate new Kolam patterns using symmetry, complexity, and style parameters
+- **Generative Design**: Generate traditional sikku kolams, one unbroken line looping around a grid of dots, or decorate an existing pattern
 - **Computer Vision pipeline**: Skeletonization, contour detection, and mask processing for pattern extraction
-- **Mathematical Analysis**: Topological analysis (Euler characteristic, endpoints, crossings), graph theory via NetworkX, and symmetry detection
+- **Mathematical Analysis**: Topological analysis (Euler characteristic, endpoints, crossings), graph theory, and symmetry detection
 - **Kaleidoscope HTML tool**: A built-in 8-fold symmetry interactive HTML5 canvas for freehand kaleidoscope drawing
 - **Glow Effect**: Real-time neon/glow effect preview on freehand drawings
 - **SVG Export**: Scalable vector graphics export for high-quality printing
@@ -112,25 +112,21 @@ The application is built as a **multi-mode Streamlit web app** that allows users
 | **Frontend / UI** | Streamlit | Multi-mode interactive web application |
 | **Drawing Canvas** | streamlit-drawable-canvas | Interactive freehand drawing canvas in browser |
 | **Voice Input** | streamlit-mic-recorder | Microphone recording in the Streamlit interface |
-| **Speech Recognition** | SpeechRecognition (sr) | Converts spoken audio to text (Google + Sphinx fallback) |
+| **Speech Recognition** | SpeechRecognition (sr) | Converts spoken audio to text (Google) |
 | **Text-to-Speech** | gTTS (Google TTS) | Converts Chitra's responses to spoken audio |
-| **Audio Playback** | playsound 1.2.2 | Plays generated audio responses from Chitra |
+| **Audio Playback** | st.audio | Plays Chitra's responses in the user's browser |
 | **Computer Vision** | OpenCV (cv2) | Image loading, thresholding, skeletonization rendering, contour analysis |
 | **Image Processing** | scikit-image (skimage) | Skeletonization, connected component labeling |
 | **Data & Arrays** | NumPy | All array math, transformations, and point operations |
 | **Curve Smoothing** | SciPy (splprep, splev) | B-spline interpolation for smooth path drawing |
-| **Graph Theory** | NetworkX (optional) | Topological graph analysis of skeleton patterns |
 | **Vector Graphics** | svgwrite (optional) | Generate scalable SVG output files |
 | **Visualization** | Matplotlib | Static rendering of Kolam dot patterns |
-| **Image Handling** | Pillow (PIL) | Image loading and drawing utilities |
 | **HTML Components** | streamlit.components.v1 | Embedding the Kaleidoscope HTML5 canvas |
-| **Base64 / IO** | base64, io (BytesIO) | In-memory image export and encoding |
-| **Threading** | threading | Non-blocking audio playback in background threads |
-| **File System** | os, time | Temp audio file management |
+| **IO** | io (BytesIO) | In-memory image and audio export |
 | **Regex** | re | Parsing numeric values from voice commands |
 | **Language** | Python 3.x | Core programming language |
 
-> ⚠️ `svgwrite` and `networkx` are **optional** — the app works without them, gracefully disabling those features.
+> ⚠️ `svgwrite` is **optional** — without it, only the SVG download is disabled.
 
 ---
 
@@ -139,7 +135,14 @@ The application is built as a **multi-mode Streamlit web app** that allows users
 ```
 Kolam-and-Kaleidoscope-Designer-with-Chitra/
 │
-├── kolam.py                  # Main Streamlit application (all modes, Chitra, analysis)
+├── kolam.py                  # Streamlit user interface (run this)
+├── kolam_core.py             # Image processing, geometry, rendering and analysis
+├── chitra.py                 # Voice assistant, commands and conversational drawing
+├── sikku.py                  # Traditional dot-and-loop kolam generator
+├── kaleidoscope/index.html   # Kaleidoscope drawing tool (Streamlit component)
+├── index.html                # Project website (GitHub Pages)
+├── requirements.txt          # Python dependencies
+├── tests/                    # Automated tests
 ├── simple kolam.jpg          # Sample predefined Kolam — Simple pattern
 ├── lotus kolam.jpg           # Sample predefined Kolam — Lotus pattern
 ├── star kolam.jpg            # Sample predefined Kolam — Star pattern
@@ -158,7 +161,7 @@ Upload Image
 Draw Freehand
 Kaleidoscope Draw
 Conversational Drawing   ← Accessibility mode
-Generative Design        ← AI-powered creation
+Generative Design        ← Algorithmic creation
 ```
 
 ---
@@ -182,7 +185,7 @@ Generative Design        ← AI-powered creation
 
 **Process:**
 1. User uploads a PNG/JPG file through Streamlit's file uploader
-2. Bytes are decoded with `np.frombuffer` and `cv2.imdecode`
+2. Bytes are decoded with `cv2.imdecode`
 3. Same pipeline as Predefined mode: grayscale → threshold → skeletonize → points
 4. Chitra gives voice confirmation on success or failure
 
@@ -208,13 +211,13 @@ Generative Design        ← AI-powered creation
 **Purpose:** Draw freehand patterns with automatic 8-fold kaleidoscopic symmetry.
 
 **Implementation:**
-- An entire custom HTML5/JavaScript application is embedded using `streamlit.components.v1.components.html()`
-- Built as a single self-contained HTML string with inline CSS and JavaScript
+- An entire custom HTML5/JavaScript application is embedded as a Streamlit component (`kaleidoscope/index.html`)
 - Uses an HTML5 `<canvas>` element with a custom `KaleidoscopeDraw` JavaScript class
 - **8-fold symmetry**: Each stroke is rotated 8 times and reflected, producing 16 total mirrored segments
 - Supports 10 colors including a rainbow mode (computed with `hsl()`)
 - Glow effect is achieved via `ctx.shadowBlur` and `globalCompositeOperation = 'screen'`
-- "Done" button exports the canvas as a downloadable PNG
+- "Use as Kolam" button sends the drawing to the app, where it can be styled, analyzed, downloaded or used as a generative base
+- "Save PNG" button exports the canvas as a downloadable PNG
 - Designed for touch screen support as well as mouse
 
 ---
@@ -225,26 +228,29 @@ Generative Design        ← AI-powered creation
 
 **How it works:**
 1. User says or types commands like "draw a big circle in the center" or "add a line from left to right"
-2. `parse_and_execute_drawing_command()` parses the natural language:
-   - Detects **shape** keywords: `circle`, `square`, `line`
+2. `handle_chat_prompt()` parses the natural language:
+   - Detects **shape** keywords: `circle`, `square`, `triangle`, `star`, `line`
+   - Detects **color** keywords: black, white, red, blue, green, yellow, purple, orange, pink
    - Detects **size** keywords: `tiny`, `small`, `medium`, `large`, `huge`
    - Detects **position** keywords: `center`, `top left`, `bottom right`, `left`, `right`, etc.
 3. Shape objects are stored as dictionaries in `st.session_state.drawn_objects`
 4. Each shape is **rendered to a temporary OpenCV image** and displayed
 5. `render_drawn_objects_to_points()` converts rendered shapes to a skeleton point cloud for further processing
-6. Supports `undo`, `clear drawing`, and `start over` commands
+6. Supports `undo`, `clear drawing`, and `start over`; `stop drawing` or naming another mode leaves it
+7. "Describe my drawing" reads out every shape with its size, color and position
 
 ---
 
 ### 6. 🔮 Generative Design
 
-**Purpose:** Algorithmically generate a new, unique Kolam design based on an existing pattern.
+**Purpose:** Algorithmically generate a new, unique Kolam design, either from a grid of dots or from an existing pattern.
 
 **User Controls:**
-- **Symmetry Order** (2–16): Number of rotational segments in the generated pattern
+- **Generation Style**: `traditional` draws a sikku kolam from scratch; `loopy`, `spiky` and `floral` decorate the current kolam
+- **Dots Across** (3–11, odd) and **Dot Layout** (diamond or square): traditional style
+- **Symmetry Order** (2–16): Number of rotational segments, other styles
 - **Complexity** (1–10): Controls density and elaborateness of style effects
-- **Generation Style**: `loopy`, `spiky`, or `floral` (each applies a different mathematical transform)
-- **Variation/Randomness** (0–0.5): Adds Gaussian noise for an organic feel
+- **Variation/Randomness** (0–0.5): Adds random noise for an organic feel, other styles
 - Triggerable via button or Chitra voice command: "generate now"
 
 See the [Generative Design Algorithm](#generative-design-algorithm) section for full technical details.
@@ -259,13 +265,13 @@ See the [Generative Design Algorithm](#generative-design-algorithm) section for 
 
 ```
 User speaks → mic_recorder → audio bytes
-→ sr.Recognizer (Google Speech API → Sphinx fallback)
+→ sr.Recognizer (Google Speech API, Indian English)
 → transcribed text
 → handle_chat_prompt()
-→ VOICE_COMMANDS lookup / regex parsing
+→ whole-word command matching
 → Session state update
 → gTTS (Google TTS, Indian English accent: tld='co.in')
-→ playsound() in background thread
+→ st.audio() plays it in the browser
 → st.info() text display
 ```
 
@@ -275,20 +281,20 @@ User speaks → mic_recorder → audio bytes
 
 ### Voice Command System
 
-Chitra understands 50+ voice commands organized into these categories:
+Chitra understands voice commands in these categories:
 
-| Category | Example Commands |
+| Category | Commands |
 |---|---|
-| **Navigation** | "predefined", "upload", "draw", "kaleidoscope", "conversational drawing", "generative design" |
-| **Pattern Selection** | "simple", "lotus", "star" |
-| **Scale** | "bigger", "smaller", "large", "tiny", "normal size" |
-| **Rotation** | "turn right", "turn left", "flip", "upside down" |
-| **Background Colors** | "red background", "blue background", "black background" |
-| **Dot Size** | "small dots", "medium dots", "big dots", "huge dots" |
-| **Mirroring** | "mirror horizontal", "mirror vertical", "no mirror" |
-| **Grid** | "show grid", "hide grid" |
-| **Generative** | "set symmetry to 8", "increase complexity", "use a floral style", "generate now" |
-| **Actions** | "analyze", "save", "clear", "undo", "reset", "help" |
+| **Modes** | "predefined", "upload", "draw", "kaleidoscope", "conversational drawing", "generative design" |
+| **Patterns** | "simple", "lotus", "star" |
+| **Size** | "bigger", "smaller", "large", "tiny", "normal size", "scale 2" |
+| **Rotation** | "turn right", "turn left", "flip", "upside down", "rotate 45" |
+| **Background** | black, white, red, blue, green, yellow, purple, orange or pink + "background" |
+| **Dots** | "small dots", "medium dots", "big dots", "huge dots", "dot size 12" |
+| **Mirror and grid** | "mirror horizontal", "mirror vertical", "mirror both", "no mirror", "show grid", "hide grid" |
+| **Generative** | "set symmetry to 8", "increase complexity", "decrease complexity", "traditional / loopy / spiky / floral style", "7 dots across", "diamond layout", "square layout", "generate now" |
+| **Actions** | "analyze", "clear" (drawing modes), "undo" (conversational drawing), "reset", "help", "save" (points to the download buttons) |
+| **Conversational drawing** | "draw a big red circle at the top left", "draw a line from top to bottom", "describe my drawing", "undo", "clear drawing", "stop drawing" |
 
 ### Text Chat
 - In addition to voice, users can type messages directly to Chitra via a `st.chat_input` widget
@@ -331,6 +337,18 @@ Input (image / canvas / shapes)
 
 ## 🧬 Generative Design Algorithm
 
+### Traditional style
+
+`generate_sikku_kolam()` in `sikku.py` builds a sikku kolam from nothing but a grid of dots:
+
+1. **Dots**: Lays out a diamond or square grid with an odd number of dots across
+2. **Nodes**: Between every two neighboring dots, two strands either cross or bend away from each other. The choice is random but repeated with four-fold rotational symmetry; higher complexity gives more crossings
+3. **Tracing**: Follows the strands to count how many closed lines the pattern has
+4. **Joining**: Changes nodes until the lines merge into one unbroken line, as in a traditional one-stroke kolam
+5. **Smoothing**: Draws the line through the nodes as a smooth curve, with every dot enclosed
+
+### Loopy, spiky and floral styles
+
 The `generate_new_kolam()` function takes an existing point cloud and creates a new pattern:
 
 **Step-by-step:**
@@ -342,7 +360,7 @@ The `generate_new_kolam()` function takes an existing point cloud and creates a 
    - **`loopy`**: Adds a small circle of points around each base point; loop radius scales with distance from center
    - **`spiky`**: Creates a line of interpolated points from each base point toward the center, creating a spike effect
    - **`floral`**: Generates petal-shaped curves using `sin²` functions along the direction vector from the origin, with perpendicular offset
-5. **Noise Addition**: Gaussian noise (`np.random.rand`) scaled by `variation * max_dist` is added for organic randomness
+5. **Noise Addition**: Uniform random noise (`np.random.rand`) scaled by `variation * max_dist` is added for organic randomness
 6. **Re-centering**: Final points are translated back to the original center position
 
 ---
@@ -355,10 +373,10 @@ Triggered by the "🔍 Analyze Kolam" button (or Chitra's "analyze" command), th
 
 - **Connected Components**: `skimage.measure.label` counts separate disconnected regions
 - **Skeleton Metrics**: Pixel count of the mathematical skeleton
-- **Graph Theory** (via NetworkX):
-  - Builds a graph from skeleton pixels with adjacency edges
+- **Graph Theory**:
+  - Merges nearby skeleton pixels into junctions
   - Counts **endpoints** (degree 1), **T-junctions** (degree 3), **crossings** (degree ≥ 4)
-  - Computes **Euler Characteristic** (V − E), a fundamental topological invariant
+  - Computes **Euler Characteristic** (V − E): separate pieces minus closed loops
   - Calculates **average node degree** as a connectivity measure
   - Detects graph **cycles**
 - **Geometry**: Contour area, perimeter, and **compactness** = `4π × area / perimeter²`
@@ -378,9 +396,9 @@ Triggered by the "🔍 Analyze Kolam" button (or Chitra's "analyze" command), th
 ### Symmetry Detection
 
 `calculate_symmetry_properties()` detects the most likely rotational symmetry order:
-- Computes polar angles of all points relative to the centroid
-- Divides the 360° space into sectors for each candidate order (2, 3, 4, 5, 6, 8, 12)
-- Uses standard deviation of sector point counts as a uniformity score
+- Rotates the pattern around its centroid for each candidate order from 2 to 12
+- Scores the share of points that land back on the pattern
+- Picks the highest order that fits about as well as the best
 - Reports the best-fit symmetry order and a confidence value (0–1)
 
 ---
@@ -423,7 +441,7 @@ When the user selects "Color Gradient" in the control panel, Matplotlib's `scatt
 | Format | Description | Available In |
 |---|---|---|
 | **PNG (300 DPI)** | High-resolution rasterized Kolam | All modes with pattern |
-| **SVG** | Scalable vector graphics (circles per point) | All modes (requires svgwrite) |
+| **SVG** | Scalable vector graphics, with the chosen color or gradient | All modes (requires svgwrite) |
 | **Glow PNG** | Neon-style glow effect render | Freehand mode |
 | **Generated PNG** | Output of the Generative Design | Generative Design mode |
 | **Kaleidoscope PNG** | Screenshot of Kaleidoscope canvas | Kaleidoscope mode |
@@ -434,7 +452,7 @@ When the user selects "Color Gradient" in the control panel, Matplotlib's `scatt
 
 This project was built with accessibility as a primary goal:
 
-- **Voice Commands**: 50+ commands covering all app functions
+- **Voice Commands**: commands for modes, patterns, styling, drawing, generation and analysis
 - **Audio Feedback**: Every Chitra response is also spoken aloud (Indian English female voice via gTTS)
 - **Conversational Drawing**: Visually impaired users can create art entirely through speech
 - **Keyboard Accessible**: All Streamlit controls support keyboard navigation
@@ -448,46 +466,37 @@ This project was built with accessibility as a primary goal:
 
 ### Prerequisites
 
-- Python 3.8 or higher
+- Python 3.11 or higher
 - pip
 - Internet connection (for Google Speech Recognition and gTTS)
 
 ### Step 1 — Clone the Repository
 
 ```bash
-git clone https://github.com/your-username/Kolam-and-Kaleidoscope-Designer-with-Chitra.git
+git clone https://github.com/rajmodi262/Kolam-and-Kaleidoscope-Designer-with-Chitra.git
 cd Kolam-and-Kaleidoscope-Designer-with-Chitra
 ```
 
 ### Step 2 — Install Dependencies
 
 ```bash
-pip install streamlit opencv-python scikit-image scipy networkx \
-            streamlit-mic-recorder SpeechRecognition gtts playsound==1.2.2 \
-            svgwrite matplotlib streamlit-drawable-canvas Pillow
+pip install -r requirements.txt
 ```
 
-> `networkx` and `svgwrite` are optional — the app gracefully disables their features if not installed.
-
-### Step 3 — Update Image Paths
-
-In `kolam.py`, update the `PREMADE_PATTERNS` dictionary to point to images in the same folder:
-
-```python
-PREMADE_PATTERNS = {
-    "Simple Kolam": "simple kolam.jpg",
-    "Lotus Kolam":  "lotus kolam.jpg",
-    "Star Kolam":   "star kolam.jpg"
-}
-```
-
-### Step 4 — Run the App
+### Step 3 — Run the App
 
 ```bash
 streamlit run kolam.py
 ```
 
 Open your browser at `http://localhost:8501`.
+
+### Run the Tests (optional)
+
+```bash
+pip install pytest
+python -m pytest tests
+```
 
 ---
 
@@ -522,17 +531,11 @@ Open your browser at `http://localhost:8501`.
 
 ### Limitations
 
-- Predefined pattern file paths are hardcoded with absolute Windows paths — must be updated manually
-- `playsound==1.2.2` may have compatibility issues on some Linux/Mac systems
 - Google Speech Recognition and gTTS require an active internet connection
-- The Kaleidoscope HTML tool's output cannot currently be fed back into the analysis pipeline
-- `use_column_width=True` is a deprecated Streamlit parameter (should be `use_container_width`)
-- Conversational drawing supports only basic shapes (circle, square, line)
+- Conversational drawing supports only basic shapes (circle, square, triangle, star, line)
 
 ### Future Scope
 
-- Add a color picker for conversational drawing ("draw a red circle")
-- Enable Kaleidoscope output to be imported into the analysis and generative modes
 - Add more Kolam patterns to the predefined library
 - Support Tamil voice commands for native speakers
 - Offline TTS fallback (pyttsx3) when internet is unavailable

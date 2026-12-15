@@ -1,0 +1,10 @@
+streamlit
+opencv-python-headless
+scikit-image
+scipy
+matplotlib
+svgwrite
+streamlit-drawable-canvas
+streamlit-mic-recorder
+SpeechRecognition
+gTTS

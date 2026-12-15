@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Kaleidoscope Draw Pattern</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; } body { background: #000; color: #fff; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; height: 100vh; display: flex; flex-direction: column; } .header { display: flex; justify-content: space-between; align-items: center; padding: 15px 20px; background: rgba(20, 20, 20, 0.9); } .header h1 { font-size: 18px; font-weight: 500; } .btn { background: none; border: none; color: #fff; font-size: 16px; cursor: pointer; padding: 8px 15px; border-radius: 8px; } .btn.done { background: #007AFF; color: #fff; } .canvas-area { flex: 1; min-height: 0; display: flex; justify-content: center; align-items: center; padding: 10px; } #canvas { max-width: 100%; max-height: 100%; border: 2px dotted #333; border-radius: 15px; cursor: crosshair; background: #000; touch-action: none; } .controls { align-self: center; max-width: 100%; margin-bottom: 10px; background: rgba(30, 30, 30, 0.95); border-radius: 25px; padding: 15px 25px; } .color-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin-bottom: 15px; } .color { width: 45px; height: 45px; border-radius: 50%; cursor: pointer; border: 3px solid transparent; transition: all 0.2s ease; } .color.active { border-color: #fff; transform: scale(1.15); } .tool-row { display: flex; gap: 15px; align-items: center; justify-content: center; } .tool-btn { background: rgba(255, 255, 255, 0.1); border: none; color: #fff; padding: 12px 20px; border-radius: 12px; cursor: pointer; font-size: 14px; transition: all 0.2s ease; } .tool-btn:hover { background: rgba(255, 255, 255, 0.2); } button:focus-visible { outline: 3px solid #007AFF; outline-offset: 3px; }
+    </style>
+</head>
+<body>
+    <div class="header"><h1>Draw pattern</h1><div><button class="btn" onclick="saveImage()">Save PNG</button><button class="btn done" onclick="useAsKolam()">Use as Kolam</button></div></div>
+    <div class="canvas-area">
+        <canvas id="canvas" width="700" height="700" role="img" aria-label="Kaleidoscope drawing area. Draw with a mouse, pen or finger, or use the Random button."></canvas>
+    </div>
+    <div class="controls">
+        <div class="color-row" role="group" aria-label="Brush color"><button class="color" style="background: #FFFFFF" data-color="#FFFFFF" aria-label="White" title="White" aria-pressed="false"></button><button class="color" style="background: #FF2D92" data-color="#FF2D92" aria-label="Pink" title="Pink" aria-pressed="false"></button><button class="color" style="background: #FF8C00" data-color="#FF8C00" aria-label="Orange" title="Orange" aria-pressed="false"></button><button class="color" style="background: #FFFF00" data-color="#FFFF00" aria-label="Yellow" title="Yellow" aria-pressed="false"></button><button class="color active" style="background: #00FF88" data-color="#00FF88" aria-label="Green" title="Green" aria-pressed="true"></button><button class="color" style="background: #00BFFF" data-color="#00BFFF" aria-label="Sky blue" title="Sky blue" aria-pressed="false"></button><button class="color" style="background: #6A5ACD" data-color="#6A5ACD" aria-label="Slate blue" title="Slate blue" aria-pressed="false"></button><button class="color" style="background: #D3D3D3" data-color="#D3D3D3" aria-label="Light gray" title="Light gray" aria-pressed="false"></button><button class="color" style="background: #9932CC" data-color="#9932CC" aria-label="Purple" title="Purple" aria-pressed="false"></button><button class="color" style="background: conic-gradient(red, yellow, green, cyan, blue, magenta, red)" data-color="rainbow" aria-label="Rainbow" title="Rainbow" aria-pressed="false"></button></div>
+        <div class="tool-row"><button class="tool-btn" onclick="clearAll()">Clear</button><button class="tool-btn" onclick="generateRandom()">Random</button></div>
+    </div>
+    <script>
+        class KaleidoscopeDraw{constructor(){this.canvas=document.getElementById('canvas');this.ctx=this.canvas.getContext('2d');this.drawing=!1;this.currentStroke=[];this.centerX=this.canvas.width/2;this.centerY=this.canvas.height/2;this.symmetryCount=8;this.currentColor='#00FF88';this.brushSize=4;this.glowSize=8;this.initCanvas();this.setupEvents();this.setupColorPicker()}
+        initCanvas(){this.ctx.lineCap='round';this.ctx.lineJoin='round';this.clear()}
+        setupEvents(){const c=this.canvas;c.onpointerdown=e=>{if(!e.isPrimary||e.button)return;c.setPointerCapture(e.pointerId);this.startDraw(e)};c.onpointermove=e=>{if(e.isPrimary)this.draw(e)};c.onpointerup=c.onpointercancel=e=>{if(e.isPrimary)this.endDraw()}}
+        setupColorPicker(){document.querySelectorAll('.color').forEach(e=>{e.onclick=()=>{document.querySelectorAll('.color').forEach(o=>{o.classList.toggle('active',o===e);o.setAttribute('aria-pressed',o===e)});this.currentColor=e.dataset.color}})}
+        getPosition(e){return{x:e.offsetX*this.canvas.width/this.canvas.clientWidth,y:e.offsetY*this.canvas.height/this.canvas.clientHeight}}
+        startDraw(e){this.drawing=!0;const t=this.getPosition(e);this.currentStroke=[t];this.drawKaleidoscopePoint(t)}
+        draw(e){if(!this.drawing)return;const t=this.getPosition(e),o=this.currentStroke[this.currentStroke.length-1];this.currentStroke.push(t);this.drawKaleidoscopeLine(o,t)}
+        endDraw(){this.drawing=!1;this.currentStroke=[]}
+        drawKaleidoscopePoint(e){const t=e.x-this.centerX,o=e.y-this.centerY;for(let s=0;s<this.symmetryCount;s++){const i=2*Math.PI*s/this.symmetryCount,r=t*Math.cos(i)-o*Math.sin(i),c=t*Math.sin(i)+o*Math.cos(i),h=this.centerX+r,a=this.centerY+c;this.drawGlowPoint(h,a);this.drawGlowPoint(h,this.centerY-c)}}
+        drawKaleidoscopeLine(e,t){const o=e.x-this.centerX,s=e.y-this.centerY,i=t.x-this.centerX,r=t.y-this.centerY;for(let c=0;c<this.symmetryCount;c++){const h=2*Math.PI*c/this.symmetryCount,a=Math.cos(h),n=Math.sin(h),d=o*a-s*n,l=o*n+s*a,p=i*a-r*n,k=i*n+r*a,g=this.centerX+d,x=this.centerY+l,w=this.centerX+p,y=this.centerY+k;this.drawGlowLine(g,x,w,y);this.drawGlowLine(g,this.centerY-l,w,this.centerY-k)}}
+        drawGlowPoint(e,t){const o=this.getColor(e,t);this.ctx.shadowColor=o;this.ctx.shadowBlur=this.glowSize;this.ctx.fillStyle=o;this.ctx.beginPath();this.ctx.arc(e,t,this.brushSize/2,0,2*Math.PI);this.ctx.fill();this.ctx.shadowBlur=0}
+        drawGlowLine(e,t,o,s){const i=this.getColor(e,t);this.ctx.strokeStyle=i;this.ctx.lineWidth=this.brushSize;this.ctx.shadowColor=i;this.ctx.shadowBlur=this.glowSize;this.ctx.beginPath();this.ctx.moveTo(e,t);this.ctx.lineTo(o,s);this.ctx.stroke();this.ctx.shadowBlur=0}
+        getColor(e,t){if('rainbow'===this.currentColor){const o=Math.atan2(t-this.centerY,e-this.centerX);return`hsl(${360*((o+Math.PI)/(2*Math.PI))}, 90%, 65%)`}return this.currentColor}
+        clear(){this.ctx.globalCompositeOperation='source-over';this.ctx.fillStyle='#000';this.ctx.fillRect(0,0,this.canvas.width,this.canvas.height);this.ctx.globalCompositeOperation='screen'}
+        random(){const chosen=this.currentColor,colors=[...document.querySelectorAll('.color')].map(e=>e.dataset.color);this.clear();
+            for(let i=0;i<4;i++){this.currentColor=colors[Math.floor(Math.random()*colors.length)];let angle=Math.random()*2*Math.PI,turn=(Math.random()-.5)*.3,p={x:this.centerX+Math.cos(angle)*Math.random()*200,y:this.centerY+Math.sin(angle)*Math.random()*200};
+                for(let j=0;j<60;j++){turn+=(Math.random()-.5)*.1;angle+=turn;const q={x:p.x+Math.cos(angle)*8,y:p.y+Math.sin(angle)*8};if(Math.hypot(q.x-this.centerX,q.y-this.centerY)>330)break;this.drawKaleidoscopeLine(p,q);p=q}}
+            this.currentColor=chosen}}
+        const kaleidoscope=new KaleidoscopeDraw;function clearAll(){kaleidoscope.clear()}function generateRandom(){kaleidoscope.random()}function saveImage(){const e=document.createElement('a');e.download='kaleidoscope-pattern.png';e.href=kaleidoscope.canvas.toDataURL();e.click()}
+        // Streamlit component protocol: announce ourselves, set the height, send values
+        function toStreamlit(type,data){window.parent.postMessage({isStreamlitMessage:true,type:'streamlit:'+type,...data},'*')}
+        // Every color becomes plain ink, otherwise dark strokes get lost beside bright ones
+        function useAsKolam(){const c=kaleidoscope.canvas,x=c.getContext('2d').getImageData(0,0,c.width,c.height),d=x.data;
+            for(let i=0;i<d.length;i+=4){const ink=Math.max(d[i],d[i+1],d[i+2])>150?0:255;d[i]=d[i+1]=d[i+2]=ink}
+            const out=document.createElement('canvas');out.width=c.width;out.height=c.height;out.getContext('2d').putImageData(x,0,0);toStreamlit('setComponentValue',{value:out.toDataURL(),dataType:'json'})}
+        toStreamlit('componentReady',{apiVersion:1});toStreamlit('setFrameHeight',{height:850});
+    </script>
+</body>
+</html>

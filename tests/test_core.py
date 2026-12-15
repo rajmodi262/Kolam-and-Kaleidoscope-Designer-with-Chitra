@@ -1,0 +1,310 @@
+import re
+import sys
+import time
+from io import BytesIO
+from pathlib import Path
+
+import cv2
+import numpy as np
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+import kolam_core as core
+
+JPGS = sorted(ROOT.glob("*kolam.jpg"))
+
+
+def canvas(size=200, value=0, channels=None):
+    return np.full((size, size) if channels is None else (size, size, channels), value, np.uint8)
+
+
+def png(img):
+    return cv2.imencode(".png", img)[1].tobytes()
+
+
+def outline(vertices, n=400):
+    v = np.array(vertices, float)
+    t = np.linspace(0, len(v), n, endpoint=False)
+    i, f = t.astype(int), (t % 1)[:, None]
+    return 100 * (v[i] * (1 - f) + v[(i + 1) % len(v)] * f)
+
+
+def polygon(n):
+    a = np.arange(n) * 2 * np.pi / n
+    return np.column_stack((np.cos(a), np.sin(a)))
+
+
+# ---- Analysis ----
+
+def counts(mask):
+    r = core.analyze_mask_enhanced(mask)[0]
+    return tuple(r[k] for k in ("Connected Components", "Endpoints", "T-junctions", "Crossings",
+                                "Number of Cycles", "Euler Characteristic"))
+
+
+def circle(m, w): cv2.circle(m, (100, 100), 60, 255, w)
+def line(m, w): cv2.line(m, (30, 40), (170, 120), 255, w)
+def tee(m, w): cv2.line(m, (30, 60), (170, 60), 255, w); cv2.line(m, (100, 60), (100, 170), 255, w)
+def plus(m, w): cv2.line(m, (100, 30), (100, 170), 255, w); cv2.line(m, (30, 100), (170, 100), 255, w)
+def oblique(m, w): cv2.line(m, (30, 60), (170, 140), 255, w); cv2.line(m, (30, 140), (170, 60), 255, w)
+def theta(m, w): circle(m, w); cv2.line(m, (40, 100), (160, 100), 255, w)
+def ring_in_ring(m, w): circle(m, w); cv2.circle(m, (100, 100), 30, 255, w)
+def overlapping(m, w): cv2.circle(m, (75, 100), 45, 255, w); cv2.circle(m, (125, 100), 45, 255, w)
+
+
+SHAPES = [(circle, (1, 0, 0, 0, 1, 0)), (line, (1, 2, 0, 0, 0, 1)), (tee, (1, 3, 1, 0, 0, 1)),
+          (plus, (1, 4, 0, 1, 0, 1)), (oblique, (1, 4, 0, 1, 0, 1)), (theta, (1, 0, 2, 0, 2, -1)),
+          (ring_in_ring, (2, 0, 0, 0, 2, 0)), (overlapping, (1, 0, 0, 2, 3, -2))]
+
+
+@pytest.mark.parametrize("width", [1, 2, 3, 5, 8])
+@pytest.mark.parametrize("draw, expected", SHAPES)
+def test_topology(draw, expected, width):
+    mask = canvas()
+    draw(mask, width)
+    assert counts(mask) == expected
+
+
+@pytest.mark.parametrize("scale, rotation", [(0.5, 0), (1, 0), (1, 33), (3, 45)])
+@pytest.mark.parametrize("draw, expected", SHAPES)
+def test_topology_survives_points_to_mask(draw, expected, scale, rotation):
+    mask = canvas()
+    draw(mask, 3)
+    points = core.transform_points(core.image_bytes_to_points(png(255 - mask)), scale, rotation)
+    assert counts(core.points_to_mask(points)) == expected
+
+
+def test_blank_mask():
+    results, skel = core.analyze_mask_enhanced(canvas())
+    assert results["Connected Components"] == 0 and not skel.any()
+    assert core.generate_educational_analysis(None, results, {})["overview"]
+
+
+# ---- points_to_mask ----
+
+def test_points_to_mask_format_and_degenerate_input():
+    for points in (None, np.empty((0, 2)), np.full((4, 2), 7.0)):
+        mask = core.points_to_mask(points, size=100)
+        assert mask.shape == (100, 100) and mask.dtype == np.uint8
+        assert set(np.unique(mask)) <= {0, 255}
+    assert mask.any()
+
+
+def test_points_to_mask_bridges_spacing_but_not_strokes():
+    x = np.arange(0, 400, 4.0)
+    stroke = np.column_stack((x, np.zeros_like(x)))
+    assert counts(core.points_to_mask(np.vstack((stroke, stroke + [0, 20]))))[:2] == (2, 4)
+
+
+def test_points_to_mask_keeps_dot_grid_apart():
+    grid = np.array([(x, y) for x in range(5) for y in range(5)], float)
+    assert counts(core.points_to_mask(grid)) == (25, 0, 0, 0, 0, 25)
+
+
+# ---- Symmetry ----
+
+@pytest.mark.parametrize("vertices, order", [
+    ([[0, 0], [3, 0], [3, 1], [0, 1]], 2), ([[0, 0], [1.2, 0], [1.2, 1], [0, 1]], 2),
+    (polygon(3), 3), (polygon(4), 4), (polygon(5), 5), (polygon(6), 6), (polygon(8), 8)])
+def test_symmetry_order(vertices, order):
+    props = core.calculate_symmetry_properties(outline(vertices))
+    assert props["likely_symmetry_order"] == order
+    assert 0.9 < props["symmetry_confidence"] <= 1
+
+
+def test_asymmetric_shapes_have_low_confidence():
+    rng = np.random.default_rng(0)
+    shapes = [outline([[0, 0], [2, 0], [.3, 1.4]]), outline([[0, 0], [1, 0], [1, .3], [.3, .3], [.3, 2], [0, 2]]),
+              rng.random((800, 2)) * [300, 100], np.cumsum(rng.normal(size=(3000, 2)), 0) * 5,
+              np.full((5, 2), 3.0)]
+    for points in shapes:
+        assert core.calculate_symmetry_properties(points)["symmetry_confidence"] < 0.7
+
+
+# ---- Drawing ----
+
+def render(fig):
+    fig.savefig(BytesIO())  # what Streamlit does
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    agg = FigureCanvasAgg(fig)
+    agg.draw()
+    return np.asarray(agg.buffer_rgba())[..., :3].min(axis=2) < 128
+
+
+def centre_of_ink(ink):
+    ys, xs = np.nonzero(ink)
+    return xs.mean() / ink.shape[1], ys.mean() / ink.shape[0]
+
+
+def test_drawing_is_upright_and_turns_clockwise():
+    stem = np.array([[200.0, y] for y in range(0, 400, 2)])
+    bar = np.array([[x, 0.0] for x in range(150, 250)])  # at the top, y grows downwards
+    points = np.vstack((stem, bar))
+    view = core.points_view(points)
+    assert centre_of_ink(render(core.draw_kolam_static(bar, view=view)))[1] < 0.4
+    turned_bar = core.transform_points(points, rotation=90)[len(stem):]
+    assert centre_of_ink(render(core.draw_kolam_static(turned_bar, view=view)))[0] > 0.6
+
+
+@pytest.mark.parametrize("grid", [False, True])
+def test_view_fixes_limits_so_scale_is_visible(grid):
+    points = outline(polygon(4))
+    view = core.points_view(points)
+    widths = []
+    for scale in (0.5, 1.0):
+        scaled = core.transform_points(points, scale)
+        ax = core.draw_kolam_static(scaled, view=view, grid=grid).axes[0]
+        assert ax.get_xlim() == pytest.approx(view[:2])
+        assert ax.get_ylim() == pytest.approx((view[3], view[2]))
+        widths.append(np.ptp(np.nonzero(render(core.draw_kolam_static(scaled, view=view)))[1]))
+    assert widths[1] == pytest.approx(2 * widths[0], rel=0.05)
+
+
+def test_points_view_is_square_and_never_clips():
+    points = outline([[0, 0], [3, 0], [3, 1], [0, 1]])
+    x0, x1, y0, y1 = core.points_view(points)
+    assert x1 - x0 == pytest.approx(y1 - y0)
+    for rotation in range(0, 360, 15):
+        turned = core.transform_points(points, rotation=rotation)
+        assert (turned.min(0) >= [x0, y0]).all() and (turned.max(0) <= [x1, y1]).all()
+
+
+def test_draw_edge_cases():
+    for points in (None, np.empty((0, 2)), np.array([[1.0, 1], [2, 2], [3, 3]])):
+        render(core.draw_kolam_static(points, fill=True, grid=True))
+    points = outline(polygon(4))
+    render(core.draw_kolam_static(points, dot_color=np.arange(len(points)), cmap="viridis", fill=True))
+
+
+def test_figures_are_not_held_by_pyplot():
+    import matplotlib.pyplot as plt
+    fig = core.draw_kolam_static(outline(polygon(4)))
+    assert plt.get_fignums() == []
+    plt.close(fig)  # what the caller does; must stay harmless
+
+
+# ---- Image loading ----
+
+def test_undecodable_input_gives_none(tmp_path):
+    for data in (b"", b"not an image", JPGS[0].read_bytes()[:50]):
+        assert core.image_bytes_to_points(data) is None
+    assert core.load_pattern_as_points(str(tmp_path / "missing.png")) is None
+
+
+@pytest.mark.parametrize("value", [0, 128, 255])
+def test_blank_images_have_no_points(value):
+    noise = np.random.default_rng(0).integers(-3, 4, (200, 200))
+    for img in (canvas(value=value), np.clip(value + noise, 0, 255).astype(np.uint8)):
+        assert core.image_bytes_to_points(png(img)).shape == (0, 2)
+    assert len(core.image_bytes_to_points(png(canvas(channels=4)))) == 0  # fully transparent
+
+
+def assert_on_circle(points, radius=60, tol=3):
+    assert len(points) > 200
+    assert np.abs(np.linalg.norm(points - 100, axis=1) - radius).max() < tol
+
+
+@pytest.mark.parametrize("background, ink", [(255, (0, 0, 0)), (0, (255, 255, 255)), (0, (136, 255, 0)),
+                                             (0, (205, 90, 106)), (255, (0, 0, 200))])
+def test_either_polarity(background, ink):
+    img = canvas(value=background, channels=3)
+    cv2.circle(img, (100, 100), 60, ink, 4)
+    assert_on_circle(core.image_bytes_to_points(png(img)))
+
+
+@pytest.mark.parametrize("ink", [(0, 0, 0), (255, 255, 255), (0, 255, 255), (136, 255, 0), (205, 90, 106)])
+def test_strokes_on_transparent_background(ink):
+    img = canvas(channels=4)
+    cv2.circle(img, (100, 100), 60, (*ink, 255), 4)
+    assert_on_circle(core.image_bytes_to_points(png(img)))
+    assert_on_circle(core.image_bytes_to_points(png(img.astype(np.uint16) * 257)))
+
+
+def test_large_photo_is_downscaled():
+    img = canvas(4000, 255, 3)
+    cv2.circle(img, (2000, 2000), 1500, (0, 0, 0), 30)
+    data = png(img)
+    start = time.perf_counter()
+    points = core.image_bytes_to_points(data)
+    assert time.perf_counter() - start < 5
+    assert 1000 < len(points) and points.max() < core.MAX_IMAGE_SIDE
+
+
+def test_load_pattern_matches_bytes_and_handles_unicode_path(tmp_path):
+    path = tmp_path / "கோலம்.jpg"
+    path.write_bytes(JPGS[0].read_bytes())
+    assert np.array_equal(core.load_pattern_as_points(str(path)), core.image_bytes_to_points(path.read_bytes()))
+
+
+# ---- Generation, SVG, strokes, glow ----
+
+@pytest.mark.parametrize("style", ["loopy", "spiky", "floral"])
+def test_generate(style):
+    same = core.generate_new_kolam(np.full((4, 2), 5.0), style=style)
+    assert np.isfinite(same).all()
+    small = core.generate_new_kolam(outline(polygon(4), 50), 6, 3, style, 0)
+    assert len(small) == 6 * 50 * {"loopy": 12, "spiky": 5, "floral": 14}[style]
+    dense = core.generate_new_kolam(np.random.default_rng(0).random((30000, 2)) * 900, 16, 10, style)
+    assert len(dense) <= core.MAX_GENERATED_POINTS
+    assert np.ptp(dense, axis=0).min() > 800
+
+
+def test_svg():
+    points = outline([[0, 0], [3, 0], [3, 1], [0, 1]])
+    svg = core.create_svg(points, dot_color="#123456", dot_size=16)
+    xy = np.array(re.findall(r"M([\d.]+) ([\d.]+)h0", svg), float)
+    assert (xy.min(0) + xy.max(0)) / 2 == pytest.approx([400, 300], abs=0.2)
+    assert xy.min() >= 50 and "#123456" in svg
+    width = float(re.search(r'stroke-width="([\d.]+)"', svg)[1])
+    assert width == pytest.approx(4 * 600 / 576, abs=0.01)
+    assert core.create_svg(np.empty((0, 2))) is None
+    vertical = core.create_svg(np.array([[0.0, 0], [0, 100]]))
+    assert "M400 50h0" in vertical and "M400 550h0" in vertical
+
+
+def test_smooth_path():
+    t = np.linspace(0, 3, 40)
+    stroke = np.column_stack((t * 100, np.sin(t) * 100))
+    assert len(core.smooth_path(stroke, 300)) == 300
+    smoothed = core.smooth_path(np.repeat(stroke, 2, axis=0), 300)  # a paused pen repeats points
+    assert len(smoothed) == 300
+    assert np.allclose(smoothed[[0, -1]], stroke[[0, -1]], atol=3)
+    for short in (np.empty((0, 2)), np.zeros((1, 2)), np.zeros((6, 2)), np.repeat(np.eye(2), 3, axis=0)):
+        assert np.array_equal(core.smooth_path(short), short)
+
+
+def test_glow_is_rgb():
+    mask = canvas()
+    circle(mask, 3)
+    assert tuple(core.apply_glow_effect(mask, "#00FFFF").reshape(-1, 3).max(0)) == (0, 255, 255)
+    assert tuple(core.apply_glow_effect(mask, "#FF0000").reshape(-1, 3).max(0)) == (255, 0, 0)
+
+
+# ---- Whole pipeline on the bundled patterns ----
+
+# lotus is taller than wide, so only 2-fold; cycles: areas over 12 px enclosed in the jpg (simple: by its closed-up lines)
+@pytest.mark.parametrize("name, order, cycles", [("lotus", 2, 53), ("simple", 4, 16), ("star", 5, 223)])
+def test_bundled_pattern(name, order, cycles):
+    start = time.perf_counter()
+    points = core.load_pattern_as_points(str(ROOT / f"{name} kolam.jpg"))
+    assert len(points) > 1000
+    props = core.calculate_symmetry_properties(points)
+    assert props["likely_symmetry_order"] == order and props["symmetry_confidence"] > 0.7
+    results, _ = core.analyze_mask_enhanced(core.points_to_mask(points))
+    assert results["Number of Cycles"] == pytest.approx(cycles, rel=0.1)
+    assert results["Crossings"] > 0
+    assert core.generate_educational_analysis(points, results, props)["overview"]
+    assert len(core.create_svg(points)) < 500_000
+    render(core.draw_kolam_static(points, view=core.points_view(points)))
+    render(core.draw_kolam_static(core.generate_new_kolam(points, 16, 10, "floral")))
+    print(name, results, props, round(time.perf_counter() - start, 2))
+    assert time.perf_counter() - start < 15
+
+
+def test_svg_uses_gradient_and_opacity():
+    points = np.column_stack((np.arange(200), np.arange(200)))
+    svg = core.create_svg(points, cmap="viridis", opacity=0.5)
+    assert svg.count("<path") == 64
+    assert "#440154" in svg and "#fde725" in svg  # both ends of viridis
+    assert 'stroke-opacity="0.5"' in svg
