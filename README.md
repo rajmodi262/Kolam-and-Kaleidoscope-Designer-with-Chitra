@@ -92,7 +92,9 @@ The application is built as a **multi-mode Streamlit web app** that allows users
 
 ## ✅ Key Features
 
-- **6 distinct creation modes**: Predefined, Upload, Freehand, Kaleidoscope, Conversational, and Generative Design
+- **7 distinct creation modes**: Predefined, Upload, Freehand, Kaleidoscope, Conversational, Generative Design, and Name Kolam
+- **Name Kolam**: Turns a name into a symmetric one-line kolam, and reads the name back from a picture of it
+- **Hear a Kolam**: Plays the line of a traditional or name kolam as music
 - **Chitra Voice Assistant**: Full natural language interaction, voice command processing, and spoken audio feedback via Google TTS
 - **Conversational Drawing**: Visually impaired users can say "draw a big circle in the center" and Chitra draws it
 - **Generative Design**: Generate traditional sikku kolams, one unbroken line looping around a grid of dots, or decorate an existing pattern
@@ -138,7 +140,7 @@ Kolam-and-Kaleidoscope-Designer-with-Chitra/
 ├── kolam.py                  # Streamlit user interface (run this)
 ├── kolam_core.py             # Image processing, geometry, rendering and analysis
 ├── chitra.py                 # Voice assistant, commands and conversational drawing
-├── sikku.py                  # Traditional dot-and-loop kolam generator
+├── sikku.py                  # Kolam format (dots and crossings) and traditional generator
 ├── kaleidoscope/index.html   # Kaleidoscope drawing tool (Streamlit component)
 ├── index.html                # Project website (GitHub Pages)
 ├── requirements.txt          # Python dependencies
@@ -153,7 +155,7 @@ Kolam-and-Kaleidoscope-Designer-with-Chitra/
 
 ## 🖥️ Application Modes
 
-The app has **6 modes**, selectable via a sidebar radio button:
+The app has **7 modes**, selectable via a sidebar radio button:
 
 ```
 Predefined Kolam
@@ -162,6 +164,7 @@ Draw Freehand
 Kaleidoscope Draw
 Conversational Drawing   ← Accessibility mode
 Generative Design        ← Algorithmic creation
+Name Kolam               ← A name hidden in one line
 ```
 
 ---
@@ -257,6 +260,21 @@ See the [Generative Design Algorithm](#generative-design-algorithm) section for 
 
 ---
 
+### 7. ✍️ Name Kolam
+
+**Purpose:** Turn a name into a kolam that holds it, and read the name back from a picture.
+
+**How it works:**
+- On an odd square grid, a symmetric one-line kolam has exactly two settings at every group of four nodes that keep the line unbroken. Each group therefore stores one bit, and the name is written as those bits (`name_kolam()` in `sikku.py`)
+- Grids run from 7 to 21 dots across, the smallest that fits. Up to 39 plain English letters fit, or up to 15 characters (letters and vowel signs) in Tamil, Hindi and other scripts
+- At least 8 spare bits are filled from the name itself, so a misread kolam is almost always refused instead of giving a wrong name
+- `read_square_kolam()` in `kolam_core.py` finds the dots in a picture, straightens it with them, and measures each crossing and bend; `read_name()` turns those back into the name
+- This is a way to hide a name, not encryption: anyone with the app can read it
+
+**🎵 Hear Kolam** plays the line as music, here and for traditional kolams: crossings are drum beats, and notes rise away from the middle.
+
+---
+
 ## 🎤 Chitra — Voice Assistant
 
 **Chitra** is the core accessibility feature of this project. She is a voice-interactive AI assistant built into the sidebar.
@@ -285,7 +303,8 @@ Chitra understands voice commands in these categories:
 
 | Category | Commands |
 |---|---|
-| **Modes** | "predefined", "upload", "draw", "kaleidoscope", "conversational drawing", "generative design" |
+| **Modes** | "predefined", "upload", "draw", "kaleidoscope", "conversational drawing", "generative design", "name kolam" |
+| **Names and sound** | "my name is Raj", "play the kolam" |
 | **Patterns** | "simple", "lotus", "star" |
 | **Size** | "bigger", "smaller", "large", "tiny", "normal size", "scale 2" |
 | **Rotation** | "turn right", "turn left", "flip", "upside down", "rotate 45" |
@@ -347,6 +366,8 @@ Input (image / canvas / shapes)
 4. **Joining**: Changes nodes until the lines merge into one unbroken line, as in a traditional one-stroke kolam
 5. **Smoothing**: Draws the line through the nodes as a smooth curve, with every dot enclosed
 
+The result is a `Kolam`: its size, its dots, and for every pair of neighboring dots whether the strands cross or bend. The lines, the drawing, the SVG curves, the symmetry and the analysis are all worked out from that, so for traditional kolams they are exact.
+
 ### Loopy, spiky and floral styles
 
 The `generate_new_kolam()` function takes an existing point cloud and creates a new pattern:
@@ -367,7 +388,7 @@ The `generate_new_kolam()` function takes an existing point cloud and creates a 
 
 ## 📊 Kolam Analysis Engine
 
-Triggered by the "🔍 Analyze Kolam" button (or Chitra's "analyze" command), the analysis runs in three tabs:
+Triggered by the "🔍 Analyze Kolam" button (or Chitra's "analyze" command), the analysis runs in three tabs. Traditional kolams are counted exactly from their structure (`analyze_kolam()`); every other pattern is measured from its pixels, which is approximate on dense designs.
 
 ### Tab 1 — Technical Analysis
 
@@ -511,6 +532,7 @@ python -m pytest tests
    - **Kaleidoscope** → draw with 8-fold symmetry in the embedded tool
    - **Conversational** → tell Chitra to "draw a circle" or "add a square"
    - **Generative** → tweak parameters and click "Generate New Design"
+   - **Name Kolam** → type a name, or upload a name kolam to read it
 4. Use the **sidebar controls** to change colors, dot size, scale, rotation, mirroring, and grid
 5. Click **"🔍 Analyze Kolam"** for a full mathematical and cultural breakdown
 6. Download your creation as PNG or SVG
@@ -532,6 +554,7 @@ python -m pytest tests
 ### Limitations
 
 - Google Speech Recognition and gTTS require an active internet connection
+- Reading a name kolam has been tested on downloads and simulated photos, not yet on real photos
 - Conversational drawing supports only basic shapes (circle, square, triangle, star, line)
 
 ### Future Scope

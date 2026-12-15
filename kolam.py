@@ -1,4 +1,5 @@
 import base64
+import functools
 from io import BytesIO
 from pathlib import Path
 
@@ -11,12 +12,12 @@ from streamlit_mic_recorder import mic_recorder
 
 from chitra import (handle_chat_prompt, play_pending_audio, render_drawn_objects,
                     render_drawn_objects_to_points, speak_text, transcribe_audio)
-from kolam_core import (SVG_AVAILABLE, analyze_mask_enhanced, apply_glow_effect,
-                        calculate_symmetry_properties, create_svg, draw_kolam_static,
+from kolam_core import (SOUND_RATE, SVG_AVAILABLE, analyze_kolam, analyze_mask_enhanced, apply_glow_effect,
+                        calculate_symmetry_properties, create_kolam_svg, create_svg, draw_kolam_static,
                         generate_educational_analysis, generate_new_kolam,
-                        image_bytes_to_points, load_pattern_as_points, paths_to_mask,
-                        points_to_mask, points_view, smooth_path, transform_points)
-from sikku import generate_sikku_kolam
+                        image_bytes_to_points, kolam_sound, load_pattern_as_points, paths_to_mask,
+                        points_to_mask, points_view, read_square_kolam, smooth_path, transform_points)
+from sikku import clean_name, generate_sikku_kolam, name_kolam, name_size, read_name
 
 APP_DIR = Path(__file__).parent
 
@@ -38,6 +39,26 @@ kaleidoscope = components.declare_component("kaleidoscope", path=str(APP_DIR / "
 
 load_pattern = st.cache_data(load_pattern_as_points)
 read_upload = st.cache_data(image_bytes_to_points, max_entries=10)
+write_name = st.cache_data(name_kolam, max_entries=50, show_spinner=False)
+
+@st.cache_data(max_entries=10, show_spinner="Reading the kolam...")
+def name_in_image(data):
+    kolam = read_square_kolam(data)
+    return kolam and read_name(kolam)
+
+def kept_uploader(label, slot):
+    """A file uploader whose file survives leaving the page."""
+    key = f"{slot}_widget"
+    def keep():  # runs only when the user adds or removes a file
+        st.session_state[slot] = st.session_state[key]
+    chosen = st.file_uploader(label, type=["png", "jpg", "jpeg"], key=key, on_change=keep)
+    kept = st.session_state[slot]
+    if kept is not None and chosen is None:
+        st.caption(f"Still using {kept.name}. Choose another file to replace it.")
+        if st.button("Remove image", key=f"{slot}_remove"):
+            st.session_state[slot] = None
+            st.rerun()
+    return kept
 
 def speak_once(event, text):
     """Announce an event on the run it happens, not on every rerun after it."""
@@ -72,6 +93,133 @@ def show_kolam(points, figsize, view=None):
         return buf.getvalue()
     return png
 
+def show_actions(points, png, png_name, kolam=None):
+    """Download buttons and analysis below a pattern. kolam: the sikku.Kolam behind the points, if there is one."""
+    # Download options
+    col_dl1, col_dl2, col_dl3, col_dl4 = st.columns(4)
+
+    # PNG Download
+    col_dl1.download_button("💾 Download PNG", data=png, 
+                            file_name=png_name, mime="image/png")
+
+    # SVG Download
+    if SVG_AVAILABLE:
+        svg = functools.partial(create_kolam_svg, kolam) if kolam else functools.partial(create_svg, points)
+        col_dl2.download_button("🎨 Download SVG", data=functools.partial(
+                                    svg,
+                                    dot_color=st.session_state.solid_dot_color,
+                                    cmap=st.session_state.get('color_gradient', 'viridis') if st.session_state.dot_color_style == "Color Gradient" else None,
+                                    opacity=st.session_state.opacity,
+                                    bg_color=st.session_state.bg_color,
+                                    dot_size=st.session_state.dot_size),
+                                file_name="kolam_vector.svg", mime="image/svg+xml")
+    else:
+        col_dl2.info("Install svgwrite for SVG")
+
+    # Analysis button. The result stays on the page until the pattern changes.
+    pattern_id = points.tobytes()
+    if kolam:
+        if col_dl4.button("🎵 Hear Kolam") or st.session_state.get('trigger_sound', False):
+            st.session_state.sound = pattern_id
+        if st.session_state.get('sound') == pattern_id:
+            st.audio(kolam_sound(kolam), sample_rate=SOUND_RATE, autoplay=True)
+            st.caption("This is the line from start to finish, or its first 40 seconds. Crossings are drum beats, and notes rise away from the middle. Four-fold symmetry sounds like the same phrase four times.")
+    analyze_now = col_dl3.button("🔍 Analyze Kolam") or st.session_state.get('trigger_analysis', False)
+    if analyze_now:
+        with st.spinner("🔬 Chitra is analyzing your Kolam pattern..."):
+            if kolam:
+                mask_an, mask_results, skel, symmetry_props = analyze_kolam(kolam)
+            else:
+                mask_an = points_to_mask(points)
+                mask_results, skel = analyze_mask_enhanced(mask_an)
+                symmetry_props = calculate_symmetry_properties(points)
+            educational_analysis = generate_educational_analysis(points, mask_results, symmetry_props)
+            if kolam:
+                educational_analysis["overview"] = kolam.summary
+        st.session_state.analysis = (pattern_id, mask_an, mask_results, skel, symmetry_props, educational_analysis)
+
+    if st.session_state.get('analysis', (None,))[0] == pattern_id:
+        _, mask_an, mask_results, skel, symmetry_props, educational_analysis = st.session_state.analysis
+        st.markdown("---")
+        st.header("📊 Enhanced Kolam Pattern Analysis")
+
+        # Display results
+        tab1, tab2, tab3 = st.tabs(["📈 Technical Analysis", "🎓 Educational Insights", "🖼 Visual Analysis"])
+
+        with tab1:
+            st.subheader("Technical Metrics")
+            col1_tech, col2_tech = st.columns(2)
+
+            with col1_tech:
+                st.markdown("**Topological Properties:**")
+                for key in ["Dots", "Closed Lines", "Connected Components", "Endpoints", "T-junctions", "Crossings", "Euler Characteristic"]:
+                    if key in mask_results:
+                        st.write(f"• {key}: {mask_results[key]}")
+
+            with col2_tech:
+                st.markdown("**Geometric Properties:**")
+                for key in ["Pattern Area", "Pattern Perimeter", "Compactness", "Average Degree"]:
+                    if key in mask_results:
+                        st.write(f"• {key}: {mask_results[key]}")
+
+                if symmetry_props:
+                    st.write(f"• Symmetry Order: {symmetry_props.get('likely_symmetry_order', 'Unknown')}")
+                    st.write(f"• Symmetry Confidence: {symmetry_props.get('symmetry_confidence', 0):.2f}")
+                    if 'mirror_lines' in symmetry_props:
+                        st.write(f"• Mirror Lines: {symmetry_props['mirror_lines']}")
+                    st.write(f"• Aspect Ratio: {symmetry_props.get('aspect_ratio', 1):.2f}")
+
+        with tab2:
+            st.subheader("Educational Insights")
+
+            st.markdown("#### 🎯 Pattern Overview")
+            st.write(educational_analysis["overview"])
+
+            st.markdown("#### 🧮 Mathematical Concepts")
+            for concept in educational_analysis["mathematical_concepts"]:
+                st.markdown(concept)
+
+            st.markdown("#### 📐 Geometric Properties")
+            for prop in educational_analysis["geometric_properties"]:
+                st.markdown(f"• {prop}")
+
+            st.markdown("#### 📊 Complexity Analysis")
+            for metric in educational_analysis["complexity_metrics"]:
+                st.markdown(f"• {metric}")
+
+            st.markdown("#### 🏛 Cultural Significance")
+            st.markdown(educational_analysis["cultural_significance"])
+
+        with tab3:
+            st.subheader("Visual Analysis")
+
+            col_vis1, col_vis2 = st.columns(2)
+            with col_vis1:
+                st.image(mask_an, caption="Pattern Structure Analysis", width="stretch")
+                st.markdown("*Shows the overall structure and connectivity of your Kolam pattern.*")
+
+            with col_vis2:
+                st.image(skel, caption="Skeleton Analysis", width="stretch")
+                st.markdown("*Displays the mathematical skeleton - the core structure reduced to single-pixel width lines.*")
+
+        # Summary for Chitra's voice feedback
+        if analyze_now and st.session_state.chitra_activated:
+            components_count = mask_results.get('Connected Components', 0)
+            endpoints_count = mask_results.get('Endpoints', 0)
+            if kolam:
+                summary = f"Analysis complete! {kolam.summary.rstrip('.')}"
+            else:
+                summary = f"Analysis complete! Your beautiful Kolam has {components_count} connected components"
+                if endpoints_count > 0:
+                    summary += f" with {endpoints_count} endpoints"
+            if symmetry_props and symmetry_props.get('symmetry_confidence', 0) > 0.7:
+                order = symmetry_props['likely_symmetry_order']
+                summary += f" and lovely {order}-fold symmetry"
+            summary += ". The mathematical beauty in your pattern is truly remarkable!"
+
+            speak_text(summary)
+        st.success("✅ Comprehensive analysis completed!")
+
 # ---- Session State Initialization ----
 if 'messages' not in st.session_state:
     st.session_state.messages = [
@@ -93,15 +241,20 @@ if 'dot_color_style' not in st.session_state: st.session_state.dot_color_style =
 if 'solid_dot_color' not in st.session_state: st.session_state.solid_dot_color = "#000000"
 if 'drawn_objects' not in st.session_state: st.session_state.drawn_objects = []
 if 'generated_points' not in st.session_state: st.session_state.generated_points = None
+if 'generated_kolam' not in st.session_state: st.session_state.generated_kolam = None # set for traditional kolams only
 if 'gen_symmetry' not in st.session_state: st.session_state.gen_symmetry = 6
 if 'gen_complexity' not in st.session_state: st.session_state.gen_complexity = 3
 if 'gen_style' not in st.session_state: st.session_state.gen_style = 'traditional'
 if 'gen_dots' not in st.session_state: st.session_state.gen_dots = 5
 if 'gen_layout' not in st.session_state: st.session_state.gen_layout = 'diamond'
 if 'gen_variation' not in st.session_state: st.session_state.gen_variation = 0.1
+if 'kolam_name' not in st.session_state: st.session_state.kolam_name = ""
+# Work kept while its page is closed
+for key in ('saved_upload', 'saved_reference', 'saved_drawing', 'restored_drawing', 'saved_kaleidoscope', 'saved_name_image'):
+    st.session_state.setdefault(key, None)
 if 'canvas_version' not in st.session_state: st.session_state.canvas_version = 0
 # Streamlit drops the state of widgets that are not on the page; keep these across modes
-for key in ('gen_symmetry', 'gen_complexity', 'gen_style', 'gen_variation', 'gen_dots', 'gen_layout'):
+for key in ('gen_symmetry', 'gen_complexity', 'gen_style', 'gen_variation', 'gen_dots', 'gen_layout', 'kolam_name'):
     st.session_state[key] = st.session_state[key]
 if 'base_points_for_generation' not in st.session_state: st.session_state.base_points_for_generation = None
 
@@ -188,12 +341,14 @@ with col2:
     
     st.markdown("---")
     
-    mode_options = ["Predefined Kolam", "Upload Image", "Draw Freehand", "Kaleidoscope Draw", "Conversational Drawing", "Generative Design"]
+    mode_options = ["Predefined Kolam", "Upload Image", "Draw Freehand", "Kaleidoscope Draw", "Conversational Drawing", "Generative Design", "Name Kolam"]
     st.radio("Kolam Source", mode_options, key="current_mode")
     
     if st.session_state.get('last_mode') != st.session_state.current_mode:
         st.session_state.last_mode = st.session_state.current_mode
-        st.session_state.generated_points = None # Clear generated points on mode switch
+        st.session_state.pop('sound', None)  # or it would play again on coming back
+        # Fixed until the next visit: the canvas starts again whenever this changes
+        st.session_state.restored_drawing = st.session_state.saved_drawing
 
 # ---- Manual Controls ----
 with st.sidebar:
@@ -256,7 +411,7 @@ with col1:
 
     elif st.session_state.current_mode == "Upload Image":
         st.subheader("📁 Upload Your Kolam Image")
-        uploaded_file = st.file_uploader("Choose an image file", type=["png","jpg","jpeg"])
+        uploaded_file = kept_uploader("Choose an image file", "saved_upload")
         if uploaded_file is not None:
             points = read_upload(uploaded_file.getvalue())
             if points is not None and points.size > 0:
@@ -281,14 +436,25 @@ with col1:
         
         if st.session_state.pop('clear_canvas', False):
             st.session_state.canvas_version += 1
+            st.session_state.saved_drawing = st.session_state.restored_drawing = None
 
         # The reference image goes below the canvas: side by side, the canvas is cut off on most screens
-        canvas_col, ref_col = st.container(), st.container()
+        canvas_col, ref_col = st.container(key="freehand_canvas"), st.container()
+        # The canvas has a fixed size. Shrink it on narrow screens, so nothing is cut off and a drawing keeps its
+        # coordinates when the screen turns. tan(atan2()) divides two lengths into the plain number scale() needs.
+        canvas_col.html(f"""<style>
+            .st-key-freehand_canvas {{ container-type: inline-size; }}
+            .st-key-freehand_canvas .stBidiComponent {{
+                --fit: min(1, tan(atan2(100cqw, {canvas_width}px)));
+                width: {canvas_width}px !important; max-width: none;
+                transform: scale(var(--fit)); transform-origin: 0 0;
+                margin-bottom: calc((var(--fit) - 1) * {canvas_height}px);
+            }}</style>""")
 
         with ref_col:
             st.markdown("#### 🖼️ Reference Image")
             st.info("Upload a Kolam pattern to use as a visual guide while you draw.")
-            reference_image = st.file_uploader("Upload reference image", type=["png", "jpg", "jpeg"])
+            reference_image = kept_uploader("Upload reference image", "saved_reference")
             if reference_image is not None:
                 st.image(reference_image, caption="Your Reference Pattern")
             else:
@@ -299,13 +465,17 @@ with col1:
             canvas_result = st_canvas(
                 fill_color="rgba(0,0,0,0)", stroke_width=stroke_width, stroke_color="#000000",
                 background_color="#FFFFFF", update_streamlit=True, 
+                initial_drawing=st.session_state.restored_drawing,
                 height=canvas_height, width=canvas_width, drawing_mode="freedraw", key=f"canvas_{st.session_state.canvas_version}"
             )
         
             # Process the canvas results
-            if canvas_result.json_data and canvas_result.json_data.get("objects"):
+            if canvas_result.json_data is not None:
+                st.session_state.saved_drawing = canvas_result.json_data
+            drawing = st.session_state.saved_drawing  # the canvas reports nothing until it has loaded
+            if drawing and drawing.get("objects"):
                 paths = []
-                for obj in canvas_result.json_data["objects"]:
+                for obj in drawing["objects"]:
                     if obj['type'].lower() == 'path' and 'path' in obj:
                         try:
                             path_data = obj["path"]
@@ -356,7 +526,8 @@ with col1:
     elif st.session_state.current_mode == "Kaleidoscope Draw":
         st.subheader("🌀 Kaleidoscope Pattern Creator")
         st.info("🎨 Draw in the tool below. Your strokes will be mirrored symmetrically! Click 'Use as Kolam' to style, analyze or download the result below.")
-        drawing = kaleidoscope(key="kaleidoscope")
+        drawing = kaleidoscope(key="kaleidoscope") or st.session_state.saved_kaleidoscope
+        st.session_state.saved_kaleidoscope = drawing
         st.markdown("---")
         st.markdown("💡 **Tips:**\n- Start from the center and draw outward.\n- Try different colors for vibrant patterns.\n- Switch to 'Generative Design' to build on your kolam.")
         if drawing:
@@ -384,14 +555,12 @@ with col1:
             st.session_state.base_points_for_generation = load_pattern(PREMADE_PATTERNS[st.session_state.current_pattern])
 
         if st.button("✨ Generate New Design") or st.session_state.get('trigger_generation', False):
-            st.session_state.generated_caption = None
+            st.session_state.generated_kolam = None
             if traditional:
-                st.session_state.generated_points, dot_count, loop_count = generate_sikku_kolam(
-                    st.session_state.gen_dots, st.session_state.gen_layout, st.session_state.gen_complexity)
-                lines = "One unbroken line loops" if loop_count == 1 else f"{loop_count} closed lines loop"
-                st.session_state.generated_caption = f"{lines} around {dot_count} dots."
+                kolam = generate_sikku_kolam(st.session_state.gen_dots, st.session_state.gen_layout, st.session_state.gen_complexity)
+                st.session_state.generated_kolam, st.session_state.generated_points = kolam, kolam.points
                 if st.session_state.chitra_activated:
-                    speak_text(f"Your new kolam is ready. {st.session_state.generated_caption}")
+                    speak_text(f"Your new kolam is ready. {kolam.summary}")
             elif st.session_state.base_points_for_generation is not None:
                 with st.spinner("Chitra is imagining a new pattern..."):
                     generated = generate_new_kolam(
@@ -409,10 +578,37 @@ with col1:
         if st.session_state.generated_points is not None:
             st.markdown("---")
             st.subheader("🌱 Your Generated Creation")
-            if st.session_state.get('generated_caption'):
-                st.markdown(st.session_state.generated_caption)
+            kolam = st.session_state.generated_kolam
+            if kolam:
+                st.markdown(kolam.summary)
             gen_png = show_kolam(st.session_state.generated_points, figsize=(8, 8))
-            st.download_button("💾 Download Generated PNG", data=gen_png, file_name="generated_kolam.png", mime="image/png")
+            show_actions(st.session_state.generated_points, gen_png, "generated_kolam.png", kolam)
+
+    if st.session_state.current_mode == "Name Kolam":
+        st.subheader("✍️ Your Name Is a Kolam")
+        st.info("Type a name and it becomes one unbroken line. The name is hidden in the crossings and bends, and this app can read it back. It is not a secret code: anyone with this app can read it.")
+        st.text_input("Name", key="kolam_name", placeholder="Raj, கோலம், राज ...", max_chars=60)
+        typed = st.session_state.kolam_name
+        if name_size(typed):
+            kolam = write_name(clean_name(typed))
+            st.markdown(f"**{kolam.summary}**")
+            name_png = show_kolam(kolam.points, figsize=(8, 8))
+            show_actions(kolam.points, name_png, "name_kolam.png", kolam)
+        elif typed.strip():
+            st.warning("That name does not fit. Use up to 39 plain English letters, or up to 15 letters and signs in Indian and other scripts. Emoji do not work.")
+
+        st.markdown("---")
+        st.subheader("🔎 Read a Name Kolam")
+        name_image = kept_uploader("Upload a name kolam: the downloaded PNG, a screenshot, or a clear photo of the whole kolam", "saved_name_image")
+        if name_image is not None:
+            found = name_in_image(name_image.getvalue())
+            if found:
+                st.success("✅ The name in this kolam is:")
+                st.text(found)
+                speak_once(name_image.file_id, f"The name in this kolam is {found}.")
+            else:
+                st.error("❌ I could not read a name here. Show the whole kolam, seen from straight above, with thin lines and nothing covering it. Only kolams made on this page hold a name.")
+                speak_once(name_image.file_id, "I could not read a name in this picture.")
 
     # This block handles the display of the ORIGINAL kolam
     if points is not None and len(points) > 0:
@@ -444,118 +640,9 @@ with col1:
         
         kolam_png = show_kolam(combined_points, figsize=(10, 8), view=points_view(unscaled_points))
 
-        # Download options
-        col_dl1, col_dl2, col_dl3 = st.columns(3)
-        
-        # PNG Download
-        col_dl1.download_button("💾 Download PNG", data=kolam_png, 
-                                file_name="accessible_kolam.png", mime="image/png")
-        
-        # SVG Download
-        if SVG_AVAILABLE:
-            svg_content = create_svg(combined_points, 
-                                     dot_color=st.session_state.solid_dot_color,
-                                     cmap=st.session_state.get('color_gradient', 'viridis') if st.session_state.dot_color_style == "Color Gradient" else None,
-                                     opacity=st.session_state.opacity,
-                                     bg_color=st.session_state.bg_color, 
-                                     dot_size=st.session_state.dot_size)
-            if svg_content:
-                col_dl2.download_button("🎨 Download SVG", data=svg_content, 
-                                        file_name="kolam_vector.svg", mime="image/svg+xml")
-            else:
-                col_dl2.info("SVG not available")
-        else:
-            col_dl2.info("Install svgwrite for SVG")
-        
-        # Analysis button. The result stays on the page until the pattern changes.
-        pattern_id = combined_points.tobytes()
-        analyze_now = col_dl3.button("🔍 Analyze Kolam") or st.session_state.get('trigger_analysis', False)
-        if analyze_now:
-            with st.spinner("🔬 Chitra is analyzing your Kolam pattern..."):
-                mask_an = points_to_mask(combined_points)
-                mask_results, skel = analyze_mask_enhanced(mask_an)
-                symmetry_props = calculate_symmetry_properties(combined_points)
-                educational_analysis = generate_educational_analysis(combined_points, mask_results, symmetry_props)
-            st.session_state.analysis = (pattern_id, mask_an, mask_results, skel, symmetry_props, educational_analysis)
+        show_actions(combined_points, kolam_png, "accessible_kolam.png")
 
-        if st.session_state.get('analysis', (None,))[0] == pattern_id:
-            _, mask_an, mask_results, skel, symmetry_props, educational_analysis = st.session_state.analysis
-            st.markdown("---")
-            st.header("📊 Enhanced Kolam Pattern Analysis")
-
-            # Display results
-            tab1, tab2, tab3 = st.tabs(["📈 Technical Analysis", "🎓 Educational Insights", "🖼 Visual Analysis"])
-            
-            with tab1:
-                st.subheader("Technical Metrics")
-                col1_tech, col2_tech = st.columns(2)
-                
-                with col1_tech:
-                    st.markdown("**Topological Properties:**")
-                    for key in ["Connected Components", "Endpoints", "T-junctions", "Crossings", "Euler Characteristic"]:
-                        if key in mask_results:
-                            st.write(f"• {key}: {mask_results[key]}")
-                
-                with col2_tech:
-                    st.markdown("**Geometric Properties:**")
-                    for key in ["Pattern Area", "Pattern Perimeter", "Compactness", "Average Degree"]:
-                        if key in mask_results:
-                            st.write(f"• {key}: {mask_results[key]}")
-                    
-                    if symmetry_props:
-                        st.write(f"• Symmetry Order: {symmetry_props.get('likely_symmetry_order', 'Unknown')}")
-                        st.write(f"• Symmetry Confidence: {symmetry_props.get('symmetry_confidence', 0):.2f}")
-                        st.write(f"• Aspect Ratio: {symmetry_props.get('aspect_ratio', 1):.2f}")
-            
-            with tab2:
-                st.subheader("Educational Insights")
-                
-                st.markdown("#### 🎯 Pattern Overview")
-                st.write(educational_analysis["overview"])
-                
-                st.markdown("#### 🧮 Mathematical Concepts")
-                for concept in educational_analysis["mathematical_concepts"]:
-                    st.markdown(concept)
-                
-                st.markdown("#### 📐 Geometric Properties")
-                for prop in educational_analysis["geometric_properties"]:
-                    st.markdown(f"• {prop}")
-                
-                st.markdown("#### 📊 Complexity Analysis")
-                for metric in educational_analysis["complexity_metrics"]:
-                    st.markdown(f"• {metric}")
-                
-                st.markdown("#### 🏛 Cultural Significance")
-                st.markdown(educational_analysis["cultural_significance"])
-            
-            with tab3:
-                st.subheader("Visual Analysis")
-                
-                col_vis1, col_vis2 = st.columns(2)
-                with col_vis1:
-                    st.image(mask_an, caption="Pattern Structure Analysis", width="stretch")
-                    st.markdown("*Shows the overall structure and connectivity of your Kolam pattern.*")
-                
-                with col_vis2:
-                    st.image(skel, caption="Skeleton Analysis", width="stretch")
-                    st.markdown("*Displays the mathematical skeleton - the core structure reduced to single-pixel width lines.*")
-            
-            # Summary for Chitra's voice feedback
-            if analyze_now and st.session_state.chitra_activated:
-                components_count = mask_results.get('Connected Components', 0)
-                endpoints_count = mask_results.get('Endpoints', 0)
-                summary = f"Analysis complete! Your beautiful Kolam has {components_count} connected components"
-                if endpoints_count > 0:
-                    summary += f" with {endpoints_count} endpoints"
-                if symmetry_props and symmetry_props.get('symmetry_confidence', 0) > 0.7:
-                    order = symmetry_props['likely_symmetry_order']
-                    summary += f" and shows lovely {order}-fold symmetry"
-                summary += ". The mathematical beauty in your pattern is truly remarkable!"
-                
-                speak_text(summary)
-            st.success("✅ Comprehensive analysis completed!")
-
-    elif st.session_state.current_mode not in ["Kaleidoscope Draw", "Draw Freehand", "Conversational Drawing", "Generative Design"]:
+    elif st.session_state.current_mode not in ["Kaleidoscope Draw", "Draw Freehand", "Conversational Drawing", "Generative Design", "Name Kolam"]:
         st.info("👆 Choose or upload a Kolam pattern to get started!")
 
 # ---- Footer ----
@@ -564,6 +651,8 @@ st.markdown("### 🌟 Enhanced Accessibility Features with Chitra")
 st.markdown("""
 - 🎤 **Chitra Voice Assistant**: Your personal AI companion with natural conversation
 - 🔮 **Generative Design Mode**: Chitra creates traditional one-line kolams around a grid of dots, or builds on your existing design.
+- ✍️ **Name Kolam**: Turns a name into a one-line kolam, and reads the name back from a picture of it.
+- 🎵 **Hear a Kolam**: Plays the line of a traditional or name kolam as music.
 - 🗣️ **Conversational Drawing**: A new mode for visually impaired users to create art through voice commands.
 - 🔊 **Audio Feedback**: Chitra speaks to you with a clear, friendly voice  
 - ⌨️ **Keyboard Accessible**: All controls work with keyboard navigation
@@ -585,8 +674,9 @@ These patterns are not just decorative but embody deep mathematical principles i
 This application, enhanced with Chitra your voice assistant, helps preserve and study this beautiful mathematical art form while making it accessible to everyone through natural conversation and voice commands.
 """)
 
+play_pending_audio()
+
 # A command given in a mode that cannot carry it out must not fire in a later one
 st.session_state.pop('trigger_generation', None)
 st.session_state.pop('trigger_analysis', None)
-
-play_pending_audio()
+st.session_state.pop('trigger_sound', None)

@@ -11,6 +11,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 import kolam_core as core
+import sikku
 
 JPGS = sorted(ROOT.glob("*kolam.jpg"))
 
@@ -308,3 +309,43 @@ def test_svg_uses_gradient_and_opacity():
     assert svg.count("<path") == 64
     assert "#440154" in svg and "#fde725" in svg  # both ends of viridis
     assert 'stroke-opacity="0.5"' in svg
+
+
+def _picture(kolam, **style):
+    png = BytesIO()
+    fig = core.draw_kolam_static(kolam.points, **{"dot_size": 5, **style})
+    fig.savefig(png, format="png", dpi=150, facecolor=fig.get_facecolor())
+    return png.getvalue()
+
+
+@pytest.mark.parametrize("style", [{}, {"dot_color": "#FFFF00", "bg_color": "#101040"}, {"opacity": 0.3}])
+@pytest.mark.parametrize("name", ["RAJ", "PRATIYUSH SHARMA", "कोलम"])
+def test_kolam_is_read_from_its_picture(name, style):
+    kolam = sikku.name_kolam(name)
+    found = core.read_square_kolam(_picture(kolam, **style))
+    assert found.nodes == kolam.nodes and sikku.read_name(found) == name
+
+
+def test_kolam_is_read_from_a_tilted_shaded_photo():
+    img = cv2.imdecode(np.frombuffer(_picture(sikku.name_kolam("RAJ")), np.uint8), cv2.IMREAD_COLOR)
+    h, w = img.shape[:2]
+    tilt = cv2.getPerspectiveTransform(np.float32([[0, 0], [w, 0], [w, h], [0, h]]),
+                                       np.float32([[150, 120], [w - 60, 60], [w - 20, h - 40], [40, h - 100]]))
+    photo = cv2.warpPerspective(img, tilt, (w, h), borderValue=(120, 140, 160)) * np.linspace(0.5, 1, w)[None, :, None]
+    found = core.read_square_kolam(cv2.imencode(".jpg", photo.astype(np.uint8))[1].tobytes())
+    assert sikku.read_name(found) == "RAJ"
+
+
+@pytest.mark.parametrize("data", [b"not an image", cv2.imencode(".png", np.full((60, 60), 255, np.uint8))[1].tobytes(),
+                                  cv2.imencode(".png", np.random.default_rng(0).integers(0, 255, (300, 300), np.uint8))[1].tobytes()])
+def test_no_kolam_in_the_picture(data):
+    assert core.read_square_kolam(data) is None
+
+
+def test_sound_repeats_four_times_for_four_fold_symmetry():
+    kolam = sikku.generate_sikku_kolam(5, "diamond", 5, seed=1)
+    sound = core.kolam_sound(kolam)
+    assert np.abs(sound).max() <= 0.9001
+    quarter = int(0.2 * core.SOUND_RATE) * len(kolam.loops[0]) // 4
+    # The first second has no earlier notes ringing in it, so compare the next two phrases
+    assert np.allclose(sound[quarter:2 * quarter], sound[2 * quarter:3 * quarter], atol=0.02)

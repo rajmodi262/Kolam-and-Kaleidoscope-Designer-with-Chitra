@@ -13,6 +13,8 @@ from scipy.spatial import cKDTree
 from skimage.measure import label
 from skimage.morphology import skeletonize
 
+from sikku import CROSS, DOT_RADIUS, FLAT, NAME_SIZES, UPRIGHT, Kolam, dot_grid, node_orbits
+
 MAX_IMAGE_SIDE = 1000  # larger images are shrunk to this before processing
 MAX_GENERATED_POINTS = 250_000  # about one second to draw
 
@@ -250,6 +252,36 @@ def create_svg(points, dot_color="black", bg_color="white", dot_size=3, width=80
                          stroke_width=round(diameter, 2), stroke_linecap="round", stroke_opacity=opacity))
     return dwg.tostring()
 
+def create_kolam_svg(kolam, dot_color="black", bg_color="white", dot_size=3, width=800, height=600, *, cmap=None, opacity=1.0):
+    """SVG of a sikku.Kolam as real curves and circles, which print and edit cleanly. Options as in create_svg."""
+    ends = np.vstack(kolam.curves)[:, 0]
+    low, high = ends.min(axis=0), ends.max(axis=0)
+    scale = (min(width, height) - 100) / (high - low).max()
+    offset = (np.array([width, height]) - (low + high) * scale) / 2
+    stroke = max(math.sqrt(dot_size) * min(width, height) / 576, 0.5)
+
+    dwg = svgwrite.Drawing(size=(width, height), debug=False)
+    dwg.add(dwg.rect(insert=(0, 0), size=(width, height), fill=bg_color))
+    lines = dwg.add(dwg.g(fill="none", stroke_width=round(stroke, 2), stroke_linecap="round", stroke_linejoin="round",
+                          stroke_opacity=opacity))
+    total, drawn = sum(map(len, kolam.curves)), 0
+    for curve in kolam.curves:
+        xy = np.round(curve * scale + offset, 2)
+        starts = [f"M{a[0]:g} {a[1]:g}" for a in xy[:, 0]]
+        bends = ["C" + " ".join(f"{v:g}" for v in piece[1:].ravel()) for piece in xy]
+        if cmap:  # one path per piece, so the color can run along the line
+            for start, bend in zip(starts, bends):
+                lines.add(dwg.path(d=start + bend, stroke=matplotlib.colors.to_hex(matplotlib.colormaps[cmap](drawn / total))))
+                drawn += 1
+        else:
+            lines.add(dwg.path(d=starts[0] + "".join(bends) + "Z", stroke=dot_color))
+    fill = matplotlib.colors.to_hex(matplotlib.colormaps[cmap](1.0)) if cmap else dot_color
+    dots = dwg.add(dwg.g(fill=fill, fill_opacity=opacity))
+    for dot in sorted(kolam.dots):
+        x, y = np.array(dot) * scale + offset
+        dots.add(dwg.circle(center=(round(x, 2), round(y, 2)), r=round(DOT_RADIUS * scale + stroke / 2, 2)))
+    return dwg.tostring()
+
 def smooth_path(points, smooth_factor=200):
     """Smooth ONE stroke into smooth_factor points; strokes too short to smooth are returned as they are."""
     if len(points) < 2: return points
@@ -423,6 +455,108 @@ def analyze_mask_enhanced(mask):
             results["Compactness"] = round(compactness, 3)
     
     return results, skel
+
+def analyze_kolam(kolam):
+    """As analyze_mask_enhanced and calculate_symmetry_properties, but counted from the structure instead of pixels.
+
+    Returns (mask, results, skeleton, symmetry properties).
+    """
+    mask = points_to_mask(kolam.line_points)
+    results, skel = analyze_mask_enhanced(mask)
+    crossings, pieces = kolam.crossings, kolam.pieces
+    results.update({"Dots": len(kolam.dots), "Closed Lines": len(kolam.loops), "Connected Components": pieces,
+                    "Endpoints": 0, "T-junctions": 0, "Crossings": crossings,
+                    # Each crossing has four line ends, so there are twice as many edges as crossings
+                    "Euler Characteristic": -crossings, "Number of Cycles": pieces + crossings})
+    results.pop("Average Degree", None)
+    if crossings:
+        results["Average Degree"] = 4.0
+    order = kolam.rotation_order
+    symmetry = calculate_symmetry_properties(kolam.line_points)
+    symmetry.update(likely_symmetry_order=order, symmetry_confidence=1.0 if order > 1 else 0.0,
+                    mirror_lines=kolam.mirror_lines)
+    return mask, results, skel, symmetry
+
+def read_square_kolam(data):
+    """The Kolam on a square grid of dots in an image (bytes) of a name kolam, or None. Takes some tilt and shadow."""
+    img = _decode_bgr(data)
+    if img is None:
+        return None
+    shrink = min(1, 1400 / max(img.shape[:2]))
+    img = cv2.resize(img, None, fx=shrink, fy=shrink, interpolation=cv2.INTER_AREA)
+    # Ink is whatever differs from the paper around it, so any two colors and uneven light will do
+    paper = cv2.medianBlur(img, min(255, max(img.shape[:2]) // 6 | 1))
+    ink = cv2.GaussianBlur(cv2.absdiff(img, paper).max(axis=2), (0, 0), 1)
+    _, mask = cv2.threshold(ink, 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU)
+
+    # The line is the largest piece of ink; the dots are the small round pieces inside it
+    _, _, stats, centers = cv2.connectedComponentsWithStats(mask)
+    if len(stats) < 2:
+        return None
+    left, top, width, height, _ = stats[1 + np.argmax(stats[1:, 2] * stats[1:, 3])]
+    x, y = centers.T
+    w, h, area = stats[:, 2], stats[:, 3], stats[:, 4]
+    inside = (x > left) & (x < left + width) & (y > top) & (y < top + height)
+    blobs = inside & (np.maximum(w, h) < 2 * np.minimum(w, h)) & (np.maximum(w, h) < max(width, height) / 14)
+    if not blobs.any():
+        return None
+    blobs &= area > 0.3 * np.median(np.sort(area[blobs])[-sum(blobs) // 2:])  # drop specks
+    dots = centers[blobs].astype(np.float32)
+    size = math.isqrt(len(dots))
+    if size not in NAME_SIZES or size ** 2 != len(dots):
+        return None
+
+    # Straighten the picture: first from the four corner dots, then from all of them
+    last, unit = 2 * size - 1, 24
+    corners = np.float32([dots[np.argmin(dots @ side)] for side in ((1, 1), (-1, 1), (-1, -1), (1, -1))])
+    to_grid = cv2.getPerspectiveTransform(corners, np.float32([(1, 1), (last, 1), (last, last), (1, last)]))
+    grid = np.round((cv2.perspectiveTransform(dots[None], to_grid)[0] - 1) / 2) * 2 + 1
+    if {tuple(dot) for dot in grid.astype(int).tolist()} != dot_grid(size, "square"):
+        return None
+    to_grid, _ = cv2.findHomography(dots, grid.astype(np.float32))
+    flat = cv2.warpPerspective(ink, np.diag([unit, unit, 1]) @ to_grid, (2 * size * unit,) * 2).astype(np.float32)
+
+    # Between two dots, compare the ink where the strands would run for each setting
+    t = np.linspace(-0.25, 0.25, 9)
+    gap = np.full_like(t, 0.22)
+    strands = {CROSS: np.r_[np.c_[t, t], np.c_[t, -t]],
+               UPRIGHT: np.r_[np.c_[gap, t], np.c_[-gap, t]], FLAT: np.r_[np.c_[t, gap], np.c_[t, -gap]]}
+    nodes = {}
+    for node in (node for orbit in node_orbits(dot_grid(size, "square"), size) for node in orbit):
+        def strength(wall):
+            col, row = np.round((strands[wall] + node) * unit).astype(int).T
+            return flat[row, col].mean()
+        nodes[node] = max(strands, key=strength)
+    return Kolam(size, frozenset(dot_grid(size, "square")), nodes)
+
+SOUND_RATE = 22050
+MAX_SOUND = 40  # seconds
+
+def kolam_sound(kolam):
+    """The kolam as music, following its line: samples for SOUND_RATE.
+
+    Crossings are drum beats, turns at the edge are soft taps, and the farther from the middle, the higher the
+    note, in raga Mohanam. Four-fold symmetry is heard as the same phrase four times.
+    """
+    steps = [step for loop in kolam.loops for step in loop]
+    beat = float(np.clip(MAX_SOUND / len(steps), 0.1, 0.2))
+    steps = steps[:int(MAX_SOUND / beat)]
+    t = np.arange(SOUND_RATE) / SOUND_RATE  # every note rings for a second
+    raga = [0, 2, 4, 7, 9, 12, 14, 16, 19]
+    notes = [sum(np.sin(2 * np.pi * 220 * 2 ** (tone / 12) * h * t) * np.exp(-t * (3 + 1.5 * h)) / h for h in range(1, 6))
+             for tone in raga]
+    drum = 2.5 * np.sin(2 * np.pi * (70 * t + 3 * (1 - np.exp(-30 * t)))) * np.exp(-11 * t)
+    tap = 0.6 * np.random.default_rng(0).normal(size=len(t)) * np.exp(-90 * t)
+
+    sound = np.zeros(int(len(steps) * beat * SOUND_RATE) + len(t) + 1)
+    farthest = math.hypot(kolam.size, kolam.size - 1)
+    for i, (x, y, _, _) in enumerate(steps):
+        wall = kolam.nodes.get((x, y))
+        distance = math.hypot(x - kolam.size, y - kolam.size) / farthest
+        start = int(i * beat * SOUND_RATE)
+        sound[start:start + len(t)] += notes[min(int(distance * len(raga)), len(raga) - 1)] + (
+            drum if wall == CROSS else tap if wall is None else 0)
+    return (sound / np.abs(sound).max() * 0.9).astype(np.float32)
 
 def generate_educational_analysis(points, mask_results, symmetry_props):
     """Generate educational analysis of the Kolam pattern"""

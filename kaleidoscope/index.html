@@ -23,7 +23,7 @@
         getPosition(e){return{x:e.offsetX*this.canvas.width/this.canvas.clientWidth,y:e.offsetY*this.canvas.height/this.canvas.clientHeight}}
         startDraw(e){this.drawing=!0;const t=this.getPosition(e);this.currentStroke=[t];this.drawKaleidoscopePoint(t)}
         draw(e){if(!this.drawing)return;const t=this.getPosition(e),o=this.currentStroke[this.currentStroke.length-1];this.currentStroke.push(t);this.drawKaleidoscopeLine(o,t)}
-        endDraw(){this.drawing=!1;this.currentStroke=[]}
+        endDraw(){if(this.drawing)saveDrawing();this.drawing=!1;this.currentStroke=[]}
         drawKaleidoscopePoint(e){const t=e.x-this.centerX,o=e.y-this.centerY;for(let s=0;s<this.symmetryCount;s++){const i=2*Math.PI*s/this.symmetryCount,r=t*Math.cos(i)-o*Math.sin(i),c=t*Math.sin(i)+o*Math.cos(i),h=this.centerX+r,a=this.centerY+c;this.drawGlowPoint(h,a);this.drawGlowPoint(h,this.centerY-c)}}
         drawKaleidoscopeLine(e,t){const o=e.x-this.centerX,s=e.y-this.centerY,i=t.x-this.centerX,r=t.y-this.centerY;for(let c=0;c<this.symmetryCount;c++){const h=2*Math.PI*c/this.symmetryCount,a=Math.cos(h),n=Math.sin(h),d=o*a-s*n,l=o*n+s*a,p=i*a-r*n,k=i*n+r*a,g=this.centerX+d,x=this.centerY+l,w=this.centerX+p,y=this.centerY+k;this.drawGlowLine(g,x,w,y);this.drawGlowLine(g,this.centerY-l,w,this.centerY-k)}}
         drawGlowPoint(e,t){const o=this.getColor(e,t);this.ctx.shadowColor=o;this.ctx.shadowBlur=this.glowSize;this.ctx.fillStyle=o;this.ctx.beginPath();this.ctx.arc(e,t,this.brushSize/2,0,2*Math.PI);this.ctx.fill();this.ctx.shadowBlur=0}
@@ -34,7 +34,10 @@
             for(let i=0;i<4;i++){this.currentColor=colors[Math.floor(Math.random()*colors.length)];let angle=Math.random()*2*Math.PI,turn=(Math.random()-.5)*.3,p={x:this.centerX+Math.cos(angle)*Math.random()*200,y:this.centerY+Math.sin(angle)*Math.random()*200};
                 for(let j=0;j<60;j++){turn+=(Math.random()-.5)*.1;angle+=turn;const q={x:p.x+Math.cos(angle)*8,y:p.y+Math.sin(angle)*8};if(Math.hypot(q.x-this.centerX,q.y-this.centerY)>330)break;this.drawKaleidoscopeLine(p,q);p=q}}
             this.currentColor=chosen}}
-        const kaleidoscope=new KaleidoscopeDraw;function clearAll(){kaleidoscope.clear()}function generateRandom(){kaleidoscope.random()}function saveImage(){const e=document.createElement('a');e.download='kaleidoscope-pattern.png';e.href=kaleidoscope.canvas.toDataURL();e.click()}
+        const kaleidoscope=new KaleidoscopeDraw;function clearAll(){kaleidoscope.clear();saveDrawing()}function generateRandom(){kaleidoscope.random();saveDrawing()}function saveImage(){const e=document.createElement('a');e.download='kaleidoscope-pattern.png';e.href=kaleidoscope.canvas.toDataURL();e.click()}
+        // Streamlit removes this page when another mode opens: keep the drawing for this browser tab
+        function saveDrawing(){try{sessionStorage.setItem('kaleidoscope',kaleidoscope.canvas.toDataURL())}catch{}}
+        try{const saved=sessionStorage.getItem('kaleidoscope');if(saved){const i=new Image;i.onload=()=>kaleidoscope.ctx.drawImage(i,0,0);i.src=saved}}catch{}
         // Streamlit component protocol: announce ourselves, set the height, send values
         function toStreamlit(type,data){window.parent.postMessage({isStreamlitMessage:true,type:'streamlit:'+type,...data},'*')}
         // Every color becomes plain ink, otherwise dark strokes get lost beside bright ones

@@ -10,6 +10,8 @@ import streamlit as st
 from gtts import gTTS
 from skimage.morphology import skeletonize
 
+from sikku import name_size
+
 SPEECH_TIMEOUT = 12  # seconds the page may wait for Google's text-to-speech
 
 def speak_text(text):
@@ -48,7 +50,8 @@ def play_pending_audio():
     st.info(f"Chitra: {text}")
     # Markdown marks and emoji would be read out or rejected
     spoken = re.sub('[*_#`~>|•‍️←-⯿\U0001F000-\U0001FFFF]', ' ', text)
-    if not st.session_state.get('voice_feedback', True) or not spoken.strip():
+    # The kolam's own sound is starting: do not talk over it
+    if not st.session_state.get('voice_feedback', True) or not spoken.strip() or st.session_state.get('trigger_sound'):
         return
     try:
         st.audio(_synthesize(spoken), format="audio/mp3", autoplay=True)
@@ -108,7 +111,9 @@ Commands such as 'analyze', 'generate now', 'bigger' and 'blue background' work 
 
 HELP = f"""Hello! I'm Chitra, and here's what I can help you with:
 
-**Navigation**: Say 'predefined', 'upload', 'draw', 'kaleidoscope', 'conversational drawing', or 'generative design'.
+**Navigation**: Say 'predefined', 'upload', 'draw', 'kaleidoscope', 'conversational drawing', 'generative design', or 'name kolam'.
+**Names**: Say 'my name is Raj' to turn your name into a kolam.
+**Sound**: Say 'play the kolam' to hear a traditional or name kolam as music.
 **Patterns**: Say 'simple', 'lotus', or 'star'.
 **Size**: Say 'bigger', 'smaller', 'large', 'tiny', 'normal size', or 'scale 2'.
 **Rotation**: Say 'turn right', 'turn left', 'flip', 'upside down', or 'rotate 45'.
@@ -203,6 +208,26 @@ def _run_command(prompt):
     number = re.search(r"-?(?:\d+\.?\d*|\.\d+)", text)
     value = float(number.group()) if number else None
     drawing = state.current_mode == "Conversational Drawing"
+
+    # Names come first, since a name may contain any other command. Take it from the prompt, to keep its capitals.
+    if named := re.search(r"\b(?:my name is|(?:write|draw) (?:the |my )?name|name kolam (?:for|of)|kolam (?:for|of|with) (?:the |my )?name)\b[\s:]+(\S.*)",
+                          prompt, re.IGNORECASE | re.DOTALL):
+        name = re.sub(r"\s+as an? kolam$", "", named.group(1).strip(" .!?\"'\n"), flags=re.IGNORECASE)
+        if not name_size(name):
+            return "I can't fit that name into a kolam. Please try a shorter one, without emoji."
+        state.current_mode, state.kolam_name = "Name Kolam", name
+        return f"Here is {name} as a kolam, in one unbroken line. Say 'play the kolam' to hear it."
+    if has(text, "name"):
+        state.current_mode = "Name Kolam"
+        return "Let's turn a name into a kolam. Say 'my name is', followed by the name, or type it on the page."
+
+    if has(text, "play|hear|listen") or has(text, "(?:kolam|pattern|design) (?:sound|music)"):
+        ready = name_size(state.kolam_name) if state.current_mode == "Name Kolam" else \
+            state.current_mode == "Generative Design" and state.generated_kolam
+        if not ready:
+            return "I can play traditional kolams and name kolams. Say 'my name is' with a name, or 'traditional style' and then 'generate now'. Then ask me again."
+        state.trigger_sound = True
+        return "Listen to your kolam."
 
     if has(text, "undo|(?:remove|delete) (?:the )?last"):
         if not drawing:
@@ -312,8 +337,10 @@ def _run_command(prompt):
         return "On it! I'm creating a new design with your settings."
 
     if has(text, r"analy[sz]e|analy[sz]ing|analysis"):
-        if state.current_mode == "Generative Design":
-            return "I can't analyze in this mode. Choose a pattern first, for example say 'lotus', then say 'analyze'."
+        if state.current_mode == "Generative Design" and state.generated_points is None:
+            return "There is no design to analyze yet. Say 'generate now' first."
+        if state.current_mode == "Name Kolam" and not name_size(state.kolam_name):
+            return "There is no name kolam to analyze yet. Say 'my name is', followed by a name."
         if drawing and not state.drawn_objects:
             return "Your canvas is empty, so there is nothing to analyze yet. Try 'draw a circle' first."
         state.trigger_analysis = True
@@ -412,10 +439,10 @@ def _run_command(prompt):
         state.gen_layout = "diamond"
         state.gen_variation = 0.1
         state.drawn_objects = []
-        state.generated_points = None
+        state.generated_points = state.generated_kolam = None
+        state.kolam_name = ""
         state.base_points_for_generation = None
-        if state.current_mode == "Draw Freehand":
-            state.clear_canvas = True
+        state.clear_canvas = True # takes effect when the freehand page is open
         return "All done! I've cleared your drawing and reset all your settings back to their defaults. Ready to start fresh!"
 
     if has(text, "save|download"):

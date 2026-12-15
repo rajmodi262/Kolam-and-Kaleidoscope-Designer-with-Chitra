@@ -414,3 +414,22 @@ def test_describe_my_drawing(state):
 def test_changing_dots_by_an_amount_is_not_a_grid_size(state):
     say("make the dots bigger by 3")
     assert state.gen_dots == 5
+
+
+@pytest.mark.parametrize("command, name", [
+    ("my name is Raj", "Raj"), ("Hi Chitra, my name is raj modi.", "raj modi"), ("write my name Star", "Star"),
+    ("name kolam for Generate Help", "Generate Help"), ("draw the name கோலம்", "கோலம்"), ("write the name Asha as a kolam", "Asha")])
+def test_name_command(state, command, name):
+    say(command)
+    assert (state.current_mode, state.kolam_name) == ("Name Kolam", name)
+
+
+def test_name_that_does_not_fit_changes_nothing(state):
+    assert "can't fit" in say("my name is " + "z" * 40)
+    assert state.current_mode == "Predefined Kolam" and "kolam_name" not in state
+
+
+def test_play_needs_a_kolam(state):
+    assert "my name is" in say("play the kolam") and "trigger_sound" not in state
+    say("my name is Raj", "play the kolam")
+    assert state.trigger_sound

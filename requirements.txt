@@ -4,7 +4,7 @@ scikit-image
 scipy
 matplotlib
 svgwrite
-streamlit-drawable-canvas
+streamlit-drawable-canvas>=0.13
 streamlit-mic-recorder
 SpeechRecognition
 gTTS
