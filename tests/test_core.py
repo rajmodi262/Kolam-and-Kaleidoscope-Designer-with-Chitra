@@ -397,3 +397,25 @@ def test_image_that_unpacks_to_gigabytes_is_refused_unopened(monkeypatch):
     bomb = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(b"\0" * 99)) + chunk(b"IEND", b"")
     monkeypatch.setattr(core.cv2, "imdecode", lambda *a: pytest.fail("it was unpacked"))
     assert core.image_bytes_to_points(bomb) is None and core.read_kolam(bomb) is None
+
+
+@pytest.mark.parametrize("size, size_mm", [(3, 3000), (7, 300), (21, 100)])
+def test_dxf_has_the_right_size_and_follows_the_curves(size, size_mm):
+    kolam = sikku.generate_sikku_kolam(size, "diamond", 5, seed=1)
+    tags = core.create_kolam_dxf(kolam, size_mm).split("\n")
+    pairs = list(zip(tags[::2], tags[1::2]))
+    assert pairs[-1] == ("0", "EOF")
+    assert pairs.count(("0", "POLYLINE")) == len(kolam.loops) and pairs.count(("0", "CIRCLE")) == len(kolam.dots)
+
+    at = [i for i, pair in enumerate(pairs) if pair == ("0", "VERTEX")]
+    xy = np.array([(pairs[i + 2][1], pairs[i + 3][1]) for i in at], float)
+    assert np.allclose(xy.min(axis=0), 0, atol=0.01) and np.allclose(xy.max(axis=0), size_mm, atol=0.01)
+
+    # The middle of every straight step stays on the true curve
+    t = np.linspace(0, 1, 40 * size_mm // size)  # about 0.02 mm apart
+    bezier = np.stack(((1 - t)**3, 3 * t * (1 - t)**2, 3 * t**2 * (1 - t), t**3), axis=1)
+    true = np.vstack([(bezier @ curve).reshape(-1, 2) for curve in kolam.curves])
+    low, high = true.min(axis=0), true.max(axis=0)
+    true = (true - (low[0], high[1])) * np.array([1, -1]) * size_mm / (high - low).max()
+    middles = (xy + np.roll(xy, -1, axis=0)) / 2 if len(kolam.loops) == 1 else xy
+    assert core.cKDTree(true).query(middles)[0].max() < 0.1

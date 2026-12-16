@@ -323,6 +323,7 @@ def test_uploaded_dot_kolam_is_recreated(spoken):
     assert not at.exception and at.session_state.uploaded_kolam.nodes == kolam.nodes
     assert "I recreated the kolam" in spoken[-1]
     assert any("13 dots in rows of 1, 3, 5, 3, 1" in m.value for m in at.markdown)
+    assert not any("get started" in i.value for i in at.info)
     said = len(spoken)
     say(at, "play the kolam")
     assert len(spoken) == said and len(at.get("audio")) == 1

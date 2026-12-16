@@ -299,6 +299,31 @@ def create_kolam_svg(kolam, dot_color="black", bg_color="white", dot_size=3, wid
         dots.add(dwg.circle(center=(round(x, 2), round(y, 2)), r=round(DOT_RADIUS * scale + stroke / 2, 2)))
     return dwg.tostring()
 
+def create_kolam_dxf(kolam, size_mm=300):
+    """DXF of a sikku.Kolam for cutters and CAD: closed lines on layer LINE, circles on layer DOTS.
+
+    size_mm is the longer side. Written as R12, which every program opens but which cannot name its unit.
+    """
+    ends = np.vstack(kolam.curves)[:, 0]
+    low, high = ends.min(axis=0), ends.max(axis=0)
+    scale = size_mm / (high - low).max()
+    # Enough straight steps per curve piece to stay within a few hundredths of a millimeter
+    t = np.linspace(0, 1, math.ceil(math.sqrt(scale / 0.04)), endpoint=False)
+    weights = np.stack(((1 - t)**3, 3 * t * (1 - t)**2, 3 * t**2 * (1 - t), t**3), axis=1)
+
+    def place(xy):  # y points up in DXF
+        return (np.asarray(xy) - (low[0], high[1])) * (scale, -scale)
+    tags = [0, "SECTION", 2, "ENTITIES"]
+    for curve in kolam.curves:
+        tags += [0, "POLYLINE", 8, "LINE", 66, 1, 70, 1, 10, 0.0, 20, 0.0, 30, 0.0]
+        for x, y in place((weights @ curve).reshape(-1, 2)):
+            tags += [0, "VERTEX", 8, "LINE", 10, f"{x:.3f}", 20, f"{y:.3f}", 30, 0.0]
+        tags += [0, "SEQEND", 8, "LINE"]
+    for dot in sorted(kolam.dots):
+        x, y = place(dot)
+        tags += [0, "CIRCLE", 8, "DOTS", 10, f"{x:.3f}", 20, f"{y:.3f}", 30, 0.0, 40, f"{DOT_RADIUS * scale:.3f}"]
+    return "\n".join(map(str, tags + [0, "ENDSEC", 0, "EOF"])) + "\n"
+
 def smooth_path(points, smooth_factor=200):
     """Smooth ONE stroke into smooth_factor points; strokes too short to smooth are returned as they are."""
     if len(points) < 2: return points

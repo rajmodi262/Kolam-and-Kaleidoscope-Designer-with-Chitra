@@ -13,7 +13,7 @@ from streamlit_mic_recorder import mic_recorder
 from chitra import (handle_chat_prompt, play_pending_audio, render_drawn_objects,
                     render_drawn_objects_to_points, speak_text, transcribe_audio)
 from kolam_core import (MAX_PIXELS, SOUND_RATE, SVG_AVAILABLE, analyze_kolam, analyze_mask_enhanced, apply_glow_effect,
-                        calculate_symmetry_properties, create_kolam_svg, create_svg, draw_kolam_static,
+                        calculate_symmetry_properties, create_kolam_dxf, create_kolam_svg, create_svg, draw_kolam_static,
                         generate_educational_analysis, generate_new_kolam,
                         image_bytes_to_points, is_safe_image, kolam_sound, load_pattern_as_points, paths_to_mask,
                         points_to_mask, points_view, read_kolam, smooth_path, transform_points)
@@ -108,7 +108,7 @@ def show_actions(points, png, png_name, kolam=None):
 
     # PNG Download
     col_dl1.download_button("💾 Download PNG", data=png, 
-                            file_name=png_name, mime="image/png")
+                            file_name=png_name, mime="image/png", on_click="ignore")
 
     # SVG Download
     if SVG_AVAILABLE:
@@ -120,9 +120,17 @@ def show_actions(points, png, png_name, kolam=None):
                                     opacity=st.session_state.opacity,
                                     bg_color=st.session_state.bg_color,
                                     dot_size=st.session_state.dot_size),
-                                file_name="kolam_vector.svg", mime="image/svg+xml")
+                                file_name="kolam_vector.svg", mime="image/svg+xml", on_click="ignore")
     else:
         col_dl2.info("Install svgwrite for SVG")
+
+    # DXF Download
+    if kolam:
+        col_size, col_dxf = st.columns([1, 3], vertical_alignment="bottom")
+        size_mm = col_size.number_input("DXF size (mm)", 20, 3000, 300, 10)
+        col_dxf.download_button("📐 Download DXF", data=functools.partial(create_kolam_dxf, kolam, size_mm),
+                                file_name=f"kolam_{size_mm}mm.dxf", mime="application/dxf", on_click="ignore")
+        st.caption("DXF is for laser engravers, CNC routers and CAD programs. Choose millimeters if the program asks for the unit. It holds the middle of the line, so engrave or route it: cutting right through would make the pieces between the lines fall out.")
 
     # Analysis button. The result stays on the page until the pattern changes.
     pattern_id = points.tobytes()
@@ -539,7 +547,7 @@ with col1:
                             glow_img = apply_glow_effect(mask, glow_color_hex=glow_color, intensity=glow_intensity)
                             st.image(glow_img, caption="Kolam with Glow Effect", width="stretch")
                             _, png = cv2.imencode('.png', cv2.cvtColor(glow_img, cv2.COLOR_RGB2BGR))
-                            st.download_button("💾 Download Glow PNG", data=png.tobytes(), file_name="kolam_glow.png", mime="image/png")
+                            st.download_button("💾 Download Glow PNG", data=png.tobytes(), file_name="kolam_glow.png", mime="image/png", on_click="ignore")
                     except ValueError:
                         st.warning("Drawing data is inconsistent. Please try drawing again.")
                         points = None
@@ -678,7 +686,8 @@ with col1:
 
         show_actions(combined_points, kolam_png, "accessible_kolam.png")
 
-    elif st.session_state.current_mode not in ["Kaleidoscope Draw", "Draw Freehand", "Conversational Drawing", "Generative Design", "Name Kolam"]:
+    elif st.session_state.current_mode == "Predefined Kolam" or (
+            st.session_state.current_mode == "Upload Image" and not st.session_state.uploaded_kolam):
         st.info("👆 Choose or upload a Kolam pattern to get started!")
 
 # ---- Footer ----
@@ -693,6 +702,7 @@ st.markdown("""
 - 🗣️ **Conversational Drawing**: A new mode for visually impaired users to create art through voice commands.
 - 🔊 **Audio Feedback**: Chitra speaks to you with a clear, friendly voice  
 - ⌨️ **Keyboard Accessible**: All controls work with keyboard navigation
+- 📐 **Make It**: Download dot kolams as DXF files for laser engravers and CNC routers
 - 🎨 **Vector Graphics**: Download scalable SVG files for high-quality prints
 - 📊 **Educational Analysis**: Learn about the mathematics and culture behind Kolam patterns
 - 🌐 **Grid Display**: Visual grid overlay to help with pattern alignment

@@ -449,7 +449,7 @@ def _run_command(prompt):
     if has(text, "save|download"):
         if state.current_mode == "Kaleidoscope Draw":
             return "I can't save the file for you, but the drawing tool has a 'Save PNG' button."
-        return "I can't save the file for you, but there are download buttons below your pattern. PNG is always offered, and SVG for most patterns."
+        return "I can't save the file for you, but there are download buttons below your pattern. PNG is always offered, SVG for most patterns, and DXF for dot kolams."
 
     if has(text, "draw|add|create"):
         if drawing:

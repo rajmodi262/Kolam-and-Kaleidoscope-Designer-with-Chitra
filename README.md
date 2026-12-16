@@ -104,6 +104,7 @@ The application is built as a **multi-mode Streamlit web app** that allows users
 - **Kaleidoscope HTML tool**: A built-in 8-fold symmetry interactive HTML5 canvas for freehand kaleidoscope drawing
 - **Glow Effect**: Real-time neon/glow effect preview on freehand drawings
 - **SVG Export**: Scalable vector graphics export for high-quality printing
+- **DXF Export**: Dot kolams at an exact size in millimeters, for laser engravers, CNC routers and CAD
 - **Grid Overlay**: Toggle a calibrated grid to assist with precise pattern placement
 
 ---
@@ -196,7 +197,7 @@ Name Kolam               ← A name hidden in one line
 
 **Recreating a dot (sikku) kolam:** `read_kolam()` in `kolam_core.py` finds the dots, works out their rows and columns even in a tilted picture, straightens it, and decides for every two neighboring dots whether the line crosses or bends away. From that the app:
 - lists the design principles: the dot grid, the number of lines, the crossings and the symmetry
-- draws the kolam again exactly, with PNG, SVG, analysis and sound
+- draws the kolam again exactly, with PNG, SVG, DXF, analysis and sound
 - circles in red the places it could not see clearly
 
 It needs a straight grid of up to 25 dots across with closed lines around them. Other kolams, such as flowers or drawings without dots, are shown as an outline.
@@ -472,6 +473,7 @@ When the user selects "Color Gradient" in the control panel, Matplotlib's `scatt
 |---|---|---|
 | **PNG (300 DPI)** | High-resolution rasterized Kolam | All modes with pattern |
 | **SVG** | Scalable vector graphics, with the chosen color or gradient | All modes (requires svgwrite) |
+| **DXF (R12)** | Middle of the lines (layer `LINE`) and the dots (layer `DOTS`) in millimeters, for engraving, routing and CAD | Traditional, name and recreated kolams |
 | **Glow PNG** | Neon-style glow effect render | Freehand mode |
 | **Generated PNG** | Output of the Generative Design | Generative Design mode |
 | **Kaleidoscope PNG** | Screenshot of Kaleidoscope canvas | Kaleidoscope mode |
@@ -544,7 +546,7 @@ python -m pytest tests
    - **Name Kolam** → type a name, or upload a name kolam to read it
 4. Use the **sidebar controls** to change colors, dot size, scale, rotation, mirroring, and grid
 5. Click **"🔍 Analyze Kolam"** for a full mathematical and cultural breakdown
-6. Download your creation as PNG or SVG
+6. Download your creation as PNG or SVG, or a dot kolam as DXF
 
 ---
 
