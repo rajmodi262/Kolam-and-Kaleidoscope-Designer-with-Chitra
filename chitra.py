@@ -461,7 +461,7 @@ def _run_command(prompt):
         state.gen_variation = 0.1
         state.drawn_objects = []
         state.generated_points = state.generated_kolam = None
-        state.kolam_name = ""
+        state.kolam_name = state.dedication = ""
         state.base_points_for_generation = None
         state.clear_canvas = True # takes effect when the freehand page is open
         return "All done! I've cleared your drawing and reset all your settings back to their defaults. Ready to start fresh!"

@@ -86,10 +86,10 @@ def speak_once(event, text):
         if st.session_state.chitra_activated:
             speak_text(text)
 
-def play_kolam(kolam, key, card_name=None):
-    """Show a kolam being drawn, and a card to save if there is a name for it."""
-    card = card_name and {"name": card_name, "link": APP_URL, "qr": qr_rows(APP_URL)}
-    player(**kolam_paths(kolam), summary=kolam.summary, card=card, key=key, default=None)
+def play_kolam(kolam, key, card_name=None, dedication="", living=False):
+    """Show a kolam being drawn, and a card to save if there is a name for it. living: from dawn until the ants have eaten it."""
+    card = card_name and {"name": card_name, "dedication": dedication, "link": APP_URL, "qr": qr_rows(APP_URL)}
+    player(**kolam_paths(kolam), summary=kolam.summary, card=card, living=living, key=key, default=None)
 
 def first_kolam(level):
     size, complexity = FIRST_KOLAMS[level]
@@ -290,12 +290,13 @@ if 'gen_dots' not in st.session_state: st.session_state.gen_dots = 5
 if 'gen_layout' not in st.session_state: st.session_state.gen_layout = 'diamond'
 if 'gen_variation' not in st.session_state: st.session_state.gen_variation = 0.1
 if 'kolam_name' not in st.session_state: st.session_state.kolam_name = ""
+if 'dedication' not in st.session_state: st.session_state.dedication = ""
 # Work kept while its page is closed
 for key in ('saved_upload', 'saved_reference', 'saved_drawing', 'restored_drawing', 'saved_kaleidoscope', 'saved_name_image'):
     st.session_state.setdefault(key, None)
 if 'canvas_version' not in st.session_state: st.session_state.canvas_version = 0
 # Streamlit drops the state of widgets that are not on the page; keep these across modes
-for key in ('gen_symmetry', 'gen_complexity', 'gen_style', 'gen_variation', 'gen_dots', 'gen_layout', 'kolam_name', 'bg_color', 'dot_size',
+for key in ('gen_symmetry', 'gen_complexity', 'gen_style', 'gen_variation', 'gen_dots', 'gen_layout', 'kolam_name', 'dedication', 'bg_color', 'dot_size',
             'opacity', 'scale', 'rotation', 'horizontal_mirror', 'vertical_mirror', 'fill_shape', 'show_grid', 'dot_color_style',
             'solid_dot_color', 'color_gradient', 'dot_marker'):
     if key in st.session_state: st.session_state[key] = st.session_state[key]
@@ -449,12 +450,12 @@ with col1:
     canvas_width, canvas_height = 520, 480
 
     if page == "Discover Kolam":
+        play_kolam(first_kolam("13 dots"), "discover_player", living=True)
         st.header("Every morning, a drawing made to disappear")
         st.markdown("""
 Before the day begins, millions of women in Tamil Nadu sweep the ground at their door and draw a **kolam** in rice flour.
 By evening, feet, wind and hungry ants have carried it away. The next day they draw a new one.
 """)
-        play_kolam(first_kolam("13 dots"), "discover_player")
         st.markdown("""
 ### 🙏 Why is it drawn?
 - **To welcome.** A kolam at the doorstep is a sign of good fortune. Many also believe it keeps harm out of the home.
@@ -711,11 +712,12 @@ India's list of intangible cultural heritage, kept by the Sangeet Natak Akademi,
         st.subheader("✍️ Your Name Is a Kolam")
         st.info("Type a name and it becomes one unbroken line. The name is hidden in the crossings and bends, and this app can read it back. It is not a secret code: anyone with this app can read it.")
         st.text_input("Name", key="kolam_name", placeholder="Raj, கோலம், राज ...", max_chars=60)
+        st.text_input("For someone who draws kolam, or taught you (optional, printed on the card)", key="dedication", placeholder="Paati, who drew one every morning", max_chars=60)
         typed = st.session_state.kolam_name
         if name_size(typed):
             kolam = write_name(clean_name(typed))
             st.markdown(f"**{kolam.summary}**")
-            play_kolam(kolam, "name_player", typed.strip())
+            play_kolam(kolam, "name_player", typed.strip(), st.session_state.dedication.strip())
             st.markdown("#### 🎨 Style and download")
             name_png = show_kolam(kolam.points, figsize=(8, 8))
             show_actions(kolam.points, name_png, "name_kolam.png", kolam)

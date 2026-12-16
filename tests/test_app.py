@@ -1,4 +1,5 @@
 import base64
+import json
 import sys
 from io import BytesIO
 from pathlib import Path
@@ -404,3 +405,12 @@ def test_name_is_read_from_a_card():
     at.file_uploader[0].set_value(("card.jpg", cv2.imencode(".jpg", card)[1].tobytes(), "image/jpeg")).run()
     assert not at.exception
     assert [t.value for t in at.text] == ["RAJ"]
+
+
+def test_dedication_is_printed_on_the_card_until_reset():
+    at = open_app(chitra_activated=True, current_mode="Name Kolam", kolam_name="Raj")
+    next(i for i in at.text_input if i.key == "dedication").set_value(" Paati ").run()
+    card = lambda: json.loads(next(c.proto.json_args for c in at.get("component_instance") if "name_player" in c.proto.id))["card"]
+    assert card()["name"] == "Raj" and card()["dedication"] == "Paati"
+    say(at, "reset")
+    assert at.session_state.dedication == ""

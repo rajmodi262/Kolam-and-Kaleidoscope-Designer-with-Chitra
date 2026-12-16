@@ -9,12 +9,14 @@
         svg.tracing { touch-action: none; cursor: crosshair; }
         path, polyline { fill: none; stroke: #FFF8EC; stroke-width: .16; stroke-linecap: round; stroke-linejoin: round; }
         .guide { opacity: .3; }
+        .ant { fill: #2A120A; }
         .hidden { display: none; }
         circle { fill: #FFF8EC; }
         .play circle { animation: drop .4s backwards; }
-        .play path { stroke-dasharray: 1; animation: line linear backwards; }
+        /* 1.2 and not 1: browsers measure curves this small a little short */
+        .play path { stroke-dasharray: 1.2; animation: line linear backwards; }
         @keyframes drop { from { opacity: 0; } }
-        @keyframes line { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+        @keyframes line { from { stroke-dashoffset: 1.2; } to { stroke-dashoffset: 0; } }
         /* Room for two lines, or the page would move under the finger */
         #status { min-height: 3em; display: grid; place-items: center; margin: 6px 0; font-size: 16px; }
         button { font: inherit; background: #FFF8EC; color: #4A2415; border: none; border-radius: 10px; padding: 11px 16px; margin: 4px; cursor: pointer; }
@@ -40,13 +42,102 @@
         function say(text) { $('status').textContent = text; resize(); }
         function scene(dotDelay) {
             clearTimeout(timer); samples = []; last = stroke = null;
-            floor.replaceChildren();
+            floor.replaceChildren(); document.body.getAnimations().forEach(a => a.cancel());
+            if (data.living) sky();
             data.dots.forEach(([x, y], i) => add('circle', {cx: x, cy: y, r: .17}).style.animationDelay = i * dotDelay + 's');
             return data.paths.map(d => add('path', {d, pathLength: 1}));
         }
         function finished() { return data.summary; }
 
+        // ---- A day in the life of a kolam: lamp, dots, line, sunrise, ants and birds, and gone by evening ----
+        const pick = (low, high) => low + Math.random() * (high - low);
+        function sky() {
+            const w = 2 * data.size + 1.2;
+            floor.insertAdjacentHTML('beforeend', `
+                <defs>
+                    <linearGradient id="day" x2="0" y2="1"><stop stop-color="#F6C177"/><stop offset="1" stop-color="#EE8A5B"/></linearGradient>
+                    <linearGradient id="dark" x2="0" y2="1"><stop stop-color="#0E1030"/><stop offset="1" stop-color="#3A2348"/></linearGradient>
+                    <radialGradient id="glow"><stop stop-color="#FFC94D" stop-opacity=".75"/><stop offset="1" stop-color="#FFC94D" stop-opacity="0"/></radialGradient>
+                    <clipPath id="air"><rect x="-.6" y="-3.6" width="${w}" height="2.7"/></clipPath>
+                </defs>
+                <g clip-path="url(#air)">
+                    <rect x="-.6" y="-3.6" width="${w}" height="2.7" fill="url(#day)"/>
+                    <rect class="night" x="-.6" y="-3.6" width="${w}" height="2.7" fill="url(#dark)" opacity="0"/>
+                    <circle class="sun" cx="${data.size}" cy="-1.9" r=".8" style="fill:#FFF1C2"/>
+                </g>
+                ${[.5, 2 * data.size - .5].map(x => `<g class="lamp" transform="translate(${x} ${2 * data.size - .5})">
+                    <circle class="glow" r="1.1" style="fill:url(#glow)" opacity="0"/>
+                    <path d="M-.45 0H.45Q.3 .4 0 .4T-.45 0Z" style="fill:#D98B3A;stroke:none"/>
+                    <path d="M0 -.5Q.2 -.15 0 0Q-.2 -.15 0 -.5Z" style="fill:#FFC94D;stroke:none"/></g>`).join('')}`);
+        }
+        function live() {
+            const [path] = scene(0), all = selector => [...floor.querySelectorAll(selector)];
+            floor.classList.remove('tracing', 'play');
+            const dots = all(':scope > circle'), S = 2 * data.size;
+            if (still) return say('Drawn before sunrise, eaten by ants and birds, gone by evening. Tomorrow, she will draw it again.');
+            const run = (e, frames, start, seconds, more) => e.animate(frames, {delay: start * 1000, duration: seconds * 1000, fill: 'both', ...more});
+            run(document.body, {backgroundColor: ['#21131C', '#6E3B26']}, 7, 9);
+            all('.night').forEach(e => run(e, {opacity: [1, 0]}, 7, 9));
+            all('.sun').forEach(e => run(e, {transform: ['translateY(3px)', 'none']}, 8, 9, {easing: 'ease-out'}));
+            all('.glow').forEach(e => { run(e, {opacity: [0, 1]}, 0, 2); run(e, {opacity: [1, 0]}, 12, 4, {fill: 'forwards'}); });
+            dots.forEach((e, i) => run(e, {opacity: [0, 1]}, 3 + i * .15, .4));
+            path.style.strokeDasharray = 1.2;
+            run(path, {strokeDashoffset: [1.2, 0]}, 6, 8);
+
+            const story = [
+                [0, 'Before sunrise, she lights a lamp and sweeps the ground.'],
+                [3, 'First the dots, called pulli.'],
+                [6, 'Then one line loops around them, without a break.'],
+                [14.5, 'The kolam welcomes the new day.'],
+                [17.5, 'Ants and birds come to eat the rice flour.', feast],
+                [29, 'By evening it is gone. Tomorrow, she will draw it again.', dusk],
+            ];
+            (function tell(i) {
+                const [at, text, act] = story[i];
+                say(text);
+                if (act) act();
+                if (story[i + 1]) timer = setTimeout(tell, (story[i + 1][0] - at) * 1000, i + 1);
+            })(0);
+
+            function dusk() {
+                const later = {fill: 'forwards'};
+                run(document.body, {backgroundColor: ['#6E3B26', '#3A2024']}, 0, 4, later);
+                all('.night').forEach(e => run(e, {opacity: [0, .8]}, 0, 4, later));
+                all('.sun').forEach(e => run(e, {transform: ['none', 'translateY(3px)']}, 0, 4, later));
+                all('.glow').forEach(e => run(e, {opacity: [0, 1]}, 2, 2, later));
+            }
+            function feast() {
+                // The line falls into crumbs that vanish one by one
+                path.removeAttribute('pathLength');
+                const length = path.getTotalLength(), n = Math.ceil(length / .4), crumbs = [];
+                for (let i = 0; i < n; i++) {
+                    const points = [0, .5, 1].map(k => { const q = path.getPointAtLength(length * (i + k) / n); return [q.x, q.y]; });
+                    crumbs.push(points[1]);
+                    run(add('polyline', {points: points.join(' ')}), {opacity: [1, .05]}, pick(1.5, 10), 1.2);
+                }
+                path.remove();
+                dots.forEach(e => run(e, {opacity: [1, .1]}, pick(4, 10), 1.5, {fill: 'forwards'}));
+                for (let i = 0; i < 16; i++) {
+                    // Straight in over a crumb, a pause to eat, and on to the other side
+                    const [x, y] = crumbs[Math.floor(Math.random() * n)], angle = pick(0, 2 * Math.PI), far = 1.5 * S;
+                    const spot = k => `translate(${x + k * far * Math.cos(angle)}px, ${y + k * far * Math.sin(angle)}px) rotate(${angle}rad)`;
+                    const ant = add('g', {class: 'ant'});
+                    ant.innerHTML = '<ellipse cx="-.14" rx=".12" ry=".08"/><ellipse rx=".06" ry=".05"/><ellipse cx=".12" rx=".07" ry=".06"/><path d="M-.05 -.15L.05 .15M.05 -.15L-.05 .15" style="stroke:#2A120A;stroke-width:.02"/>';
+                    run(ant, [{transform: spot(-1)}, {transform: spot(0), offset: .4}, {transform: spot(0), offset: .6}, {transform: spot(1)}], pick(0, 3), 8);
+                }
+                floor.append(floor.querySelector('[clip-path]'));  // ants pass under the sky
+                [[S * .3, S * .62, 1], [S * .72, S * .4, -1]].forEach(([x, y, side], i) => {
+                    const bird = add('g', {}), at = (dx, dy, tilt = 0) => ({transform: `translate(${x + dx}px, ${y + dy}px) scale(${side}, 1) rotate(${tilt}deg)`});
+                    bird.innerHTML = '<path d="M-1.1 -.25L-.4 -.1Q0 -.6 .45 -.45Q.55 -.75 .85 -.65L1.1 -.5L.85 -.42Q.8 .25 .1 .3Q-.4 .3 -.6 0Z" style="fill:#C9A27E;stroke:none"/><circle cx=".76" cy="-.52" r=".05" style="fill:#2A120A"/><path d="M.05 .3V.55M.25 .3V.55" style="stroke:#2A120A;stroke-width:.05"/>';
+                    const away = -side * S;
+                    run(bird, [at(away, -S, 0), {...at(0, 0), offset: .2}, {...at(0, 0, 35), offset: .3}, {...at(0, 0), offset: .4}, {...at(side * .6, 0), offset: .5},
+                               {...at(side * .6, 0, 35), offset: .6}, {...at(side * .6, 0), offset: .75}, at(-away, -S)], 1 + i * 1.5, 8);
+                });
+            }
+        }
+
         function watch() {
+            if (data.living) return live();
             const gap = Math.min(.25, 3 / data.dots.length), paths = scene(gap);
             floor.classList.remove('tracing');
             if (still) return say(finished());
@@ -92,15 +183,19 @@
 
         // Drawn here and not on the server: the browser has fonts for every Indian script
         function drawCard() {
-            const c = $('card'), x = c.getContext('2d'), W = c.width, {name, link, qr} = data.card;
+            const c = $('card'), x = c.getContext('2d'), W = c.width, {name, dedication, link, qr} = data.card;
             const font = (size, weight = '') => x.font = `${weight} ${size}px 'Segoe UI', 'Noto Sans', 'Noto Sans Tamil', 'Noto Sans Devanagari', sans-serif`;
-            c.setAttribute('aria-label', `Card with the kolam of ${name}`);
+            c.setAttribute('aria-label', `Card with the kolam of ${name}` + (dedication ? `, for ${dedication}` : ''));
             x.setTransform(1, 0, 0, 1, 0, 0);
             x.fillStyle = '#6E3B26'; x.fillRect(0, 0, W, c.height);
             x.fillStyle = x.strokeStyle = '#FFF8EC'; x.textAlign = 'center';
-            let size = 92; font(size, 'bold');
-            while (x.measureText(name).width > W - 120 && size > 24) font(size -= 4, 'bold');
-            x.fillText(name, W / 2, 130);
+            function fit(text, size, weight, y) {
+                font(size, weight);
+                while (x.measureText(text).width > W - 120 && size > 20) font(size -= 2, weight);
+                x.fillText(text, W / 2, y, W - 120);
+            }
+            fit(name, dedication ? 72 : 92, 'bold', dedication ? 86 : 130);
+            if (dedication) fit(`For ${dedication}`, 34, 'italic', 138);  // name_in_image looks for the kolam below 150
             x.save();
             const room = 800, unit = room / (2 * data.size);
             x.translate((W - room) / 2, 180); x.scale(unit, unit); x.lineWidth = .16; x.lineCap = x.lineJoin = 'round';
@@ -126,11 +221,15 @@
         window.addEventListener('message', e => {
             if (e.data.type !== 'streamlit:render' || JSON.stringify(e.data.args) === shown) return;
             shown = JSON.stringify(e.data.args); data = e.data.args;
-            floor.setAttribute('viewBox', `-.6 -.6 ${2 * data.size + 1.2} ${2 * data.size + 1.2}`);
+            const above = data.living ? 3 : 0;  // room for the sky
+            floor.setAttribute('viewBox', `-.6 ${-.6 - above} ${2 * data.size + 1.2} ${2 * data.size + 1.2 + above}`);
             floor.setAttribute('aria-label', data.summary);
             $('cardArea').classList.toggle('hidden', !data.card);
             if (data.card) drawCard();
-            watch();
+            if (!data.living) return watch();
+            // Lower on the page the story would be over before the visitor gets there
+            scene(0); resize();
+            new IntersectionObserver((seen, me) => { if (seen.some(s => s.isIntersecting)) { me.disconnect(); live(); } }, {threshold: .4}).observe(floor);
         });
         new ResizeObserver(resize).observe(document.body);
         send('componentReady', {apiVersion: 1});

@@ -165,9 +165,9 @@ The app opens with **3 pages for everyone**, and a **Studio** with 6 modes for d
 
 | Page | What it does |
 |---|---|
-| **Discover Kolam** | Tells who draws kolam, when and why, with sources, beside a kolam that draws itself |
+| **Discover Kolam** | Tells who draws kolam, when and why, with sources. It opens with the day of a kolam: drawn by lamplight, eaten by ants and birds, gone by evening |
 | **Draw Your First Kolam** | Shows the dots and then the line, and lets the visitor trace it with a finger or a mouse (5, 13 or 25 dots) |
-| **Name Kolam** | Turns a name into a kolam and makes a card to save and share, with a QR code that opens the app |
+| **Name Kolam** | Turns a name into a kolam and makes a card to save and share, with a QR code that opens the app and, if wanted, a dedication |
 
 The drawing and the card are made in the browser by `player/index.html`, so names print correctly in every script the visitor's device has a font for.
 
