@@ -144,6 +144,7 @@ Kolam-and-Kaleidoscope-Designer-with-Chitra/
 ├── chitra.py                 # Voice assistant, commands and conversational drawing
 ├── sikku.py                  # Kolam format (dots and crossings) and traditional generator
 ├── kaleidoscope/index.html   # Kaleidoscope drawing tool (Streamlit component)
+├── player/index.html         # Draws a kolam line by line, tracing and name card (Streamlit component)
 ├── index.html                # Project website (GitHub Pages)
 ├── requirements.txt          # Python dependencies, in tested versions
 ├── .streamlit/config.toml    # Upload limit and error display
@@ -158,7 +159,19 @@ Kolam-and-Kaleidoscope-Designer-with-Chitra/
 
 ## 🖥️ Application Modes
 
-The app has **7 modes**, selectable via a sidebar radio button:
+**Live app:** https://kolam-chitra.streamlit.app
+
+The app opens with **3 pages for everyone**, and a **Studio** with 6 modes for designers and researchers:
+
+| Page | What it does |
+|---|---|
+| **Discover Kolam** | Tells who draws kolam, when and why, with sources, beside a kolam that draws itself |
+| **Draw Your First Kolam** | Shows the dots and then the line, and lets the visitor trace it with a finger or a mouse (5, 13 or 25 dots) |
+| **Name Kolam** | Turns a name into a kolam and makes a card to save and share, with a QR code that opens the app |
+
+The drawing and the card are made in the browser by `player/index.html`, so names print correctly in every script the visitor's device has a font for.
+
+The Studio modes, under Kolam Source:
 
 ```
 Predefined Kolam
@@ -167,7 +180,6 @@ Draw Freehand
 Kaleidoscope Draw
 Conversational Drawing   ← Accessibility mode
 Generative Design        ← Algorithmic creation
-Name Kolam               ← A name hidden in one line
 ```
 
 ---
@@ -304,7 +316,7 @@ User speaks → mic_recorder → audio bytes
 ```
 
 ### Activation
-- Chitra must be explicitly activated using a "🚀 Activate Chitra" button
+- Chitra must be explicitly activated using the "🎤 Activate Chitra" button
 - On first activation, she plays a personalized welcome message
 
 ### Voice Command System
@@ -535,18 +547,18 @@ python -m pytest tests
 ## 📋 Usage Guide
 
 1. **Open the app** at `http://localhost:8501`
-2. Click **"🚀 Activate Chitra"** — she will greet you with a voice welcome
-3. Pick a mode from the sidebar:
+2. Click **"🎤 Activate Chitra"** — she will greet you with a voice welcome
+3. Start with **Discover Kolam** and **Draw Your First Kolam**, or open the **Studio** and pick a mode under Kolam Source:
    - **Predefined** → choose Simple / Lotus / Star
    - **Upload** → upload your own Kolam image
    - **Freehand** → draw on the canvas; use Reference Image for tracing
    - **Kaleidoscope** → draw with 8-fold symmetry in the embedded tool
    - **Conversational** → tell Chitra to "draw a circle" or "add a square"
    - **Generative** → tweak parameters and click "Generate New Design"
-   - **Name Kolam** → type a name, or upload a name kolam to read it
-4. Use the **sidebar controls** to change colors, dot size, scale, rotation, mirroring, and grid
-5. Click **"🔍 Analyze Kolam"** for a full mathematical and cultural breakdown
-6. Download your creation as PNG or SVG, or a dot kolam as DXF
+4. On **Name Kolam**, type a name and save its card, or upload a name kolam or card to read it
+5. Use the **sidebar controls** to change colors, dot size, scale, rotation, mirroring, and grid
+6. Click **"🔍 Analyze Kolam"** for a full mathematical and cultural breakdown
+7. Download your creation as PNG or SVG, or a dot kolam as DXF
 
 ---
 

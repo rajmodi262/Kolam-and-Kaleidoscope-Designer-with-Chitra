@@ -299,6 +299,21 @@ def create_kolam_svg(kolam, dot_color="black", bg_color="white", dot_size=3, wid
         dots.add(dwg.circle(center=(round(x, 2), round(y, 2)), r=round(DOT_RADIUS * scale + stroke / 2, 2)))
     return dwg.tostring()
 
+def kolam_paths(kolam):
+    """What the player page needs to draw a kolam: SVG paths and dots. In both, y points down."""
+    def place(xy):
+        return f"{xy[0]:.3f} {xy[1]:.3f}"
+    return {
+        "size": kolam.size,
+        "paths": [f"M{place(curve[0][0])}" + "".join("C" + " ".join(map(place, piece[1:])) for piece in curve) + "Z"
+                  for curve in kolam.curves],
+        "dots": sorted(map(list, kolam.dots), key=lambda dot: (dot[1], dot[0])),
+    }
+
+def qr_rows(text):
+    """A QR code as rows of "1" (black) and "0"."""
+    return ["".join("0" if cell else "1" for cell in row) for row in cv2.QRCodeEncoder.create().encode(text)]
+
 def create_kolam_dxf(kolam, size_mm=300):
     """DXF of a sikku.Kolam for cutters and CAD: closed lines on layer LINE, circles on layer DOTS.
 

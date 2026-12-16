@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Watch and draw a kolam</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; text-align: center; background: #6E3B26; color: #FFF8EC; border-radius: 12px; padding: 12px; }
+        svg { display: block; width: 100%; max-width: 520px; margin: 0 auto; border-radius: 10px; }
+        svg.tracing { touch-action: none; cursor: crosshair; }
+        path, polyline { fill: none; stroke: #FFF8EC; stroke-width: .16; stroke-linecap: round; stroke-linejoin: round; }
+        .guide { opacity: .3; }
+        .hidden { display: none; }
+        circle { fill: #FFF8EC; }
+        .play circle { animation: drop .4s backwards; }
+        .play path { stroke-dasharray: 1; animation: line linear backwards; }
+        @keyframes drop { from { opacity: 0; } }
+        @keyframes line { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+        /* Room for two lines, or the page would move under the finger */
+        #status { min-height: 3em; display: grid; place-items: center; margin: 6px 0; font-size: 16px; }
+        button { font: inherit; background: #FFF8EC; color: #4A2415; border: none; border-radius: 10px; padding: 11px 16px; margin: 4px; cursor: pointer; }
+        button:focus-visible { outline: 3px solid #FFC94D; outline-offset: 2px; }
+        canvas { display: block; width: 100%; max-width: 320px; margin: 14px auto 4px; border-radius: 10px; }
+    </style>
+</head>
+<body>
+    <svg id="floor" role="img" preserveAspectRatio="xMidYMid meet"></svg>
+    <p id="status" role="status"></p>
+    <button id="watch">▶ Watch again</button><button id="trace">✋ Draw it yourself</button>
+    <div id="cardArea" class="hidden"><canvas id="card" width="1080" height="1350" role="img"></canvas><button id="save">💾 Save this card</button></div>
+    <script>
+        const $ = id => document.getElementById(id), floor = $('floor'), NS = 'http://www.w3.org/2000/svg';
+        const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+        let data, shown, samples = [], last = null, stroke = null, timer;
+
+        function add(tag, attributes) {
+            const e = document.createElementNS(NS, tag);
+            for (const [k, v] of Object.entries(attributes)) e.setAttribute(k, v);
+            return floor.appendChild(e);
+        }
+        function say(text) { $('status').textContent = text; resize(); }
+        function scene(dotDelay) {
+            clearTimeout(timer); samples = []; last = stroke = null;
+            floor.replaceChildren();
+            data.dots.forEach(([x, y], i) => add('circle', {cx: x, cy: y, r: .17}).style.animationDelay = i * dotDelay + 's');
+            return data.paths.map(d => add('path', {d, pathLength: 1}));
+        }
+        function finished() { return data.summary; }
+
+        function watch() {
+            const gap = Math.min(.25, 3 / data.dots.length), paths = scene(gap);
+            floor.classList.remove('tracing');
+            if (still) return say(finished());
+            floor.classList.remove('play'); void floor.getBoundingClientRect(); floor.classList.add('play');
+            const start = data.dots.length * gap + .5, seconds = Math.min(16, 3 + data.dots.length * .35);
+            paths.forEach(p => { p.style.animationDelay = start + 's'; p.style.animationDuration = seconds + 's'; });
+            say('First the dots, called pulli. Then one line loops around them.');
+            timer = setTimeout(() => say(finished()), (start + seconds) * 1000);
+        }
+        function trace() {
+            const paths = scene(0);
+            floor.classList.remove('play'); floor.classList.add('tracing');
+            for (const p of paths) {
+                p.classList.add('guide');
+                p.removeAttribute('pathLength');
+                const length = p.getTotalLength(), n = Math.ceil(length / .15);
+                for (let i = 0; i < n; i++) { const q = p.getPointAtLength(length * i / n); samples.push({x: q.x, y: q.y, done: false}); }
+            }
+            say('Follow the faint line with your finger or mouse. Start anywhere.');
+        }
+        function place(e) { const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(floor.getScreenCTM().inverse()); return [p.x, p.y]; }
+        // Marks the parts of the line near the stretch from a to b, as a quick finger skips far between events
+        function cover(a, b) {
+            const dx = b[0] - a[0], dy = b[1] - a[1], square = dx * dx + dy * dy || 1;
+            for (const s of samples) {
+                const t = Math.max(0, Math.min(1, ((s.x - a[0]) * dx + (s.y - a[1]) * dy) / square));
+                if (Math.hypot(a[0] + t * dx - s.x, a[1] + t * dy - s.y) < .45) s.done = true;
+            }
+            const part = samples.filter(s => s.done).length / samples.length;
+            if (part < .97) return $('status').textContent = `${Math.floor(part * 100)}% of the line drawn`;
+            scene(0); floor.classList.remove('tracing');
+            say('🎉 You drew a kolam! ' + finished());
+        }
+        floor.onpointerdown = e => {
+            if (!samples.length || !e.isPrimary || e.button) return;
+            floor.setPointerCapture(e.pointerId); last = place(e); stroke = add('polyline', {points: last}); cover(last, last);
+        };
+        floor.onpointermove = e => {
+            if (!last || !e.isPrimary) return;
+            const p = place(e), from = last; last = p; stroke.setAttribute('points', stroke.getAttribute('points') + ' ' + p); cover(from, p);
+        };
+        floor.onpointerup = floor.onpointercancel = e => { if (e.isPrimary) last = null; };
+
+        // Drawn here and not on the server: the browser has fonts for every Indian script
+        function drawCard() {
+            const c = $('card'), x = c.getContext('2d'), W = c.width, {name, link, qr} = data.card;
+            const font = (size, weight = '') => x.font = `${weight} ${size}px 'Segoe UI', 'Noto Sans', 'Noto Sans Tamil', 'Noto Sans Devanagari', sans-serif`;
+            c.setAttribute('aria-label', `Card with the kolam of ${name}`);
+            x.setTransform(1, 0, 0, 1, 0, 0);
+            x.fillStyle = '#6E3B26'; x.fillRect(0, 0, W, c.height);
+            x.fillStyle = x.strokeStyle = '#FFF8EC'; x.textAlign = 'center';
+            let size = 92; font(size, 'bold');
+            while (x.measureText(name).width > W - 120 && size > 24) font(size -= 4, 'bold');
+            x.fillText(name, W / 2, 130);
+            x.save();
+            const room = 800, unit = room / (2 * data.size);
+            x.translate((W - room) / 2, 180); x.scale(unit, unit); x.lineWidth = .16; x.lineCap = x.lineJoin = 'round';
+            for (const d of data.paths) x.stroke(new Path2D(d));
+            for (const [a, b] of data.dots) { x.beginPath(); x.arc(a, b, .17, 0, 7); x.fill(); }
+            x.restore();
+            x.textAlign = 'left';
+            font(36, 'bold'); x.fillText('My name as a kolam, in one unbroken line', 60, 1070);
+            font(30);
+            ['Kolam is drawn at the doorstep, at dawn and dusk,', 'by women across South India, who learn it', 'from their elders.'].forEach((t, i) => x.fillText(t, 60, 1130 + 42 * i));
+            font(30, 'bold'); x.fillText(link.replace('https://', ''), 60, 1290);
+            const box = 210, cell = box / qr.length;
+            x.fillStyle = '#fff'; x.fillRect(W - 60 - box, 1100, box, box);
+            x.fillStyle = '#000';
+            qr.forEach((row, j) => [...row].forEach((bit, i) => { if (bit === '1') x.fillRect(W - 60 - box + i * cell, 1100 + j * cell, cell + .5, cell + .5); }));
+        }
+        $('save').onclick = () => { const a = document.createElement('a'); a.download = 'my_kolam_card.png'; a.href = $('card').toDataURL(); a.click(); };
+        $('watch').onclick = watch; $('trace').onclick = trace;
+
+        // Streamlit component protocol: announce ourselves, receive the kolam, set the height
+        function send(type, more) { window.parent.postMessage({isStreamlitMessage: true, type: 'streamlit:' + type, ...more}, '*'); }
+        function resize() { send('setFrameHeight', {height: document.body.offsetHeight}); }
+        window.addEventListener('message', e => {
+            if (e.data.type !== 'streamlit:render' || JSON.stringify(e.data.args) === shown) return;
+            shown = JSON.stringify(e.data.args); data = e.data.args;
+            floor.setAttribute('viewBox', `-.6 -.6 ${2 * data.size + 1.2} ${2 * data.size + 1.2}`);
+            floor.setAttribute('aria-label', data.summary);
+            $('cardArea').classList.toggle('hidden', !data.card);
+            if (data.card) drawCard();
+            watch();
+        });
+        new ResizeObserver(resize).observe(document.body);
+        send('componentReady', {apiVersion: 1});
+    </script>
+</body>
+</html>

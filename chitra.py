@@ -96,6 +96,11 @@ SHAPES = "circle|square|line|triangle|star"
 SHAPE_LIST = "a circle, square, triangle, star or line"
 OFF_WORDS = r"off|no|hide|remove|disable|without|stop|clear|reset|don't"
 
+def brightness(color):
+    """0 to 1 for a "#RRGGBB" color, as the eye sees it."""
+    r, g, b = bytes.fromhex(color[1:])
+    return (0.299 * r + 0.587 * g + 0.114 * b) / 255
+
 DRAWING_HELP = f"""I'm drawing for you. Here's what you can say:
 
 **Draw**: Say 'draw' and {SHAPE_LIST}. For example, 'draw a big red circle at the top left'.
@@ -111,6 +116,7 @@ Commands such as 'analyze', 'generate now', 'bigger' and 'blue background' work 
 
 HELP = f"""Hello! I'm Chitra, and here's what I can help you with:
 
+**Discover**: Say 'about kolam' for its story, or 'teach me' to draw your first one.
 **Navigation**: Say 'predefined', 'upload', 'draw', 'kaleidoscope', 'conversational drawing', 'generative design', or 'name kolam'.
 **Names**: Say 'my name is Raj' to turn your name into a kolam.
 **Sound**: Say 'play the kolam' to hear a traditional or name kolam as music.
@@ -221,6 +227,13 @@ def _run_command(prompt):
         state.current_mode = "Name Kolam"
         return "Let's turn a name into a kolam. Say 'my name is', followed by the name, or type it on the page."
 
+    if has(text, "(?:about|story of|history of) (?:the )?kolams?"):
+        state.current_mode = "Discover Kolam"
+        return "A kolam is a drawing in rice flour, made at the doorstep by women across South India, who learn it from their elders. It welcomes good fortune, and it feeds ants and birds. By evening it is gone, and the next day they draw a new one."
+    if has(text, "teach me|first kolam|learn to draw|how to draw"):
+        state.current_mode = "Draw Your First Kolam"
+        return "Let's draw your first kolam. Place a grid of dots, then loop one line around them until it ends where it began. The page shows you the line, and you can trace it with a finger or a mouse."
+
     if has(text, "play|hear|listen") or has(text, "(?:kolam|pattern|design) (?:sound|music)"):
         ready = name_size(state.kolam_name) if state.current_mode == "Name Kolam" else \
             state.get("uploaded_kolam") if state.current_mode == "Upload Image" else \
@@ -290,6 +303,11 @@ def _run_command(prompt):
         if not color:
             return f"Which background color would you like? I know {', '.join(COLORS)}."
         state.bg_color = COLORS[color]
+        paper, line = brightness(state.bg_color), brightness(state.solid_dot_color)
+        if abs(paper - line) < 0.3 and state.dot_color_style == "Solid Color":
+            line = "black" if paper > 0.5 else "white"
+            state.solid_dot_color = COLORS[line]
+            return f"Beautiful! I've changed the background to {color}, and the kolam to {line} so that it stands out."
         return f"Beautiful! I've changed the background to {color}."
 
     if has(text, "dots?") and has(text, r"across|wide|\d+ by \d+") and value is not None:
@@ -342,6 +360,8 @@ def _run_command(prompt):
             return "There is no design to analyze yet. Say 'generate now' first."
         if state.current_mode == "Name Kolam" and not name_size(state.kolam_name):
             return "There is no name kolam to analyze yet. Say 'my name is', followed by a name."
+        if state.current_mode in ("Discover Kolam", "Draw Your First Kolam"):
+            return "This page has no kolam to analyze. Say 'lotus' to open one, or 'my name is', followed by a name."
         if drawing and not state.drawn_objects:
             return "Your canvas is empty, so there is nothing to analyze yet. Try 'draw a circle' first."
         state.trigger_analysis = True

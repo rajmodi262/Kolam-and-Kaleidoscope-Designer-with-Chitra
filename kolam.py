@@ -15,14 +15,14 @@ from chitra import (handle_chat_prompt, play_pending_audio, render_drawn_objects
 from kolam_core import (MAX_PIXELS, SOUND_RATE, SVG_AVAILABLE, analyze_kolam, analyze_mask_enhanced, apply_glow_effect,
                         calculate_symmetry_properties, create_kolam_dxf, create_kolam_svg, create_svg, draw_kolam_static,
                         generate_educational_analysis, generate_new_kolam,
-                        image_bytes_to_points, is_safe_image, kolam_sound, load_pattern_as_points, paths_to_mask,
-                        points_to_mask, points_view, read_kolam, smooth_path, transform_points)
+                        image_bytes_to_points, is_safe_image, kolam_paths, kolam_sound, load_pattern_as_points, paths_to_mask,
+                        points_to_mask, points_view, qr_rows, read_kolam, smooth_path, transform_points)
 from sikku import clean_name, generate_sikku_kolam, name_kolam, name_size, read_name
 
 APP_DIR = Path(__file__).parent
 
 # ---- App Configuration ----
-st.set_page_config(layout="wide", page_title="Accessible Kolam Designer with Chitra")
+st.set_page_config(layout="wide", page_title="Echoes of Kolam")
 
 if 'chitra_activated' not in st.session_state:
     st.session_state.chitra_activated = False
@@ -36,6 +36,13 @@ PREMADE_PATTERNS = {
 
 # Returns a PNG data URL once "Use as Kolam" is clicked
 kaleidoscope = components.declare_component("kaleidoscope", path=str(APP_DIR / "kaleidoscope"))
+# Draws a kolam line by line and lets the visitor trace it; returns nothing
+player = components.declare_component("player", path=str(APP_DIR / "player"))
+
+APP_URL = "https://kolam-chitra.streamlit.app"  # printed on the name cards
+STORY_PAGES = ["Discover Kolam", "Draw Your First Kolam", "Name Kolam"]
+STUDIO_MODES = ["Predefined Kolam", "Upload Image", "Draw Freehand", "Kaleidoscope Draw", "Conversational Drawing", "Generative Design"]
+FIRST_KOLAMS = {"5 dots": (3, 1), "13 dots": (5, 1), "25 dots": (7, 5)}  # dots across, complexity
 
 load_pattern = st.cache_data(load_pattern_as_points)
 # ttl: what visitors give the app should not stay in memory for long
@@ -47,7 +54,16 @@ rebuild_kolam = st.cache_data(read_kolam, max_entries=10, ttl=3600, show_spinner
 @st.cache_data(max_entries=10, ttl=3600, show_spinner="Reading the kolam...")
 def name_in_image(data):
     found = read_kolam(data)
-    return found and read_name(found[0])
+    name = found and read_name(found[0])
+    if not name and is_safe_image(data):
+        # Perhaps a name card: look at the part with the kolam, without the text and the QR code
+        image = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+        if image is not None and abs(image.shape[0] / image.shape[1] - 1.25) < 0.01:
+            height = image.shape[0]
+            part = image[height * 150 // 1350:height * 1010 // 1350]
+            found = read_kolam(cv2.imencode(".png", part)[1].tobytes())
+            name = found and read_name(found[0])
+    return name
 
 def kept_uploader(label, slot):
     """A file uploader whose file survives leaving the page."""
@@ -69,6 +85,15 @@ def speak_once(event, text):
         st.session_state.last_announced = event
         if st.session_state.chitra_activated:
             speak_text(text)
+
+def play_kolam(kolam, key, card_name=None):
+    """Show a kolam being drawn, and a card to save if there is a name for it."""
+    card = card_name and {"name": card_name, "link": APP_URL, "qr": qr_rows(APP_URL)}
+    player(**kolam_paths(kolam), summary=kolam.summary, card=card, key=key, default=None)
+
+def first_kolam(level):
+    size, complexity = FIRST_KOLAMS[level]
+    return generate_sikku_kolam(size, "diamond", complexity, seed=0)
 
 def show_kolam(points, figsize, view=None, marks=()):
     """Draw points with the sidebar's style settings; returns a function that builds the PNG.
@@ -246,7 +271,7 @@ if 'dot_size' not in st.session_state: st.session_state.dot_size = 5
 if 'opacity' not in st.session_state: st.session_state.opacity = 1.0
 if 'scale' not in st.session_state: st.session_state.scale = 1.0
 if 'rotation' not in st.session_state: st.session_state.rotation = 0
-if 'current_mode' not in st.session_state: st.session_state.current_mode = "Predefined Kolam"
+if 'current_mode' not in st.session_state: st.session_state.current_mode = "Discover Kolam"
 if 'current_pattern' not in st.session_state: st.session_state.current_pattern = "Simple Kolam"
 if 'horizontal_mirror' not in st.session_state: st.session_state.horizontal_mirror = False
 if 'vertical_mirror' not in st.session_state: st.session_state.vertical_mirror = False
@@ -270,23 +295,25 @@ for key in ('saved_upload', 'saved_reference', 'saved_drawing', 'restored_drawin
     st.session_state.setdefault(key, None)
 if 'canvas_version' not in st.session_state: st.session_state.canvas_version = 0
 # Streamlit drops the state of widgets that are not on the page; keep these across modes
-for key in ('gen_symmetry', 'gen_complexity', 'gen_style', 'gen_variation', 'gen_dots', 'gen_layout', 'kolam_name'):
-    st.session_state[key] = st.session_state[key]
+for key in ('gen_symmetry', 'gen_complexity', 'gen_style', 'gen_variation', 'gen_dots', 'gen_layout', 'kolam_name', 'bg_color', 'dot_size',
+            'opacity', 'scale', 'rotation', 'horizontal_mirror', 'vertical_mirror', 'fill_shape', 'show_grid', 'dot_color_style',
+            'solid_dot_color', 'color_gradient', 'dot_marker'):
+    if key in st.session_state: st.session_state[key] = st.session_state[key]
 if 'base_points_for_generation' not in st.session_state: st.session_state.base_points_for_generation = None
 
 PRIVACY = "🔒 Privacy: when you use Chitra, your voice recordings and the text of her replies are sent to Google. Typed commands are not, but her spoken reply may repeat them, such as a name. Pictures, drawings and names stay on the app's server: they are held in memory for a while and never saved to disk."
 
 # ---- Main Streamlit App UI ----
-st.title("🎨 Accessible Kolam & Kaleidoscope Designer with Chitra")
-st.markdown("### Voice-Enabled Pattern Creation with Your Personal Assistant")
+st.title("🎨 Echoes of Kolam")
+st.markdown("Discover, draw and design the threshold art of South India.")
+page_picker = st.container()  # filled below, after Chitra may have changed the page
 
 # Chitra activation section
 if not st.session_state.chitra_activated:
-    st.info("👋 Meet Chitra, your personal voice assistant for creating beautiful Kolam patterns!")
-    st.caption(PRIVACY)
-    if st.button("🚀 Activate Chitra"):
+    if st.button("🎤 Activate Chitra, the voice assistant"):
         st.session_state.chitra_activated = True
         st.rerun()
+    st.caption("Use this app by voice. Your recordings and the text of her replies are sent to Google.")
 else:
     # CONSOLIDATED: Welcome message on first activation
     if 'chitra_welcomed' not in st.session_state:
@@ -296,8 +323,6 @@ else:
         # Add this welcome to the chat history
         if len(st.session_state.messages) == 1:
             st.session_state.messages.append({"role": "assistant", "content": welcome_message})
-
-st.info("🔊 **Accessibility Features**: This app includes comprehensive voice commands with Chitra. A new 'Conversational Drawing' mode allows visually impaired users to create art by telling Chitra what to draw.")
 
 # ---- Enhanced Sidebar with Chitra Voice Assistant ----
 # Runs before the other controls, so they all show what a command changed.
@@ -313,9 +338,6 @@ with st.sidebar:
         with col_mic2:
             if st.button("🆘 Ask for Help", help="Get help from Chitra"):
                 st.session_state.messages.append({"role": "assistant", "content": handle_chat_prompt("help")})
-
-        with st.expander("🔒 Privacy"):
-            st.caption(PRIVACY)
 
         if audio_data and audio_data.get("bytes"):
             with st.spinner("🔄 Chitra is listening..."):
@@ -350,82 +372,139 @@ with st.sidebar:
         st.header("🎤 Chitra Voice Assistant")
         st.info("Activate Chitra above to start voice interaction!")
 
-    st.markdown("---")
-    
-
-col1, col2 = st.columns([2,1])
-
-with col2:
-    st.markdown("### Control Panel")
-    
-    st.markdown("#### 🔊 Chitra Settings")
     st.checkbox("Enable Chitra's Voice", key='voice_feedback')
-    
+    with st.expander("🔒 Privacy"):
+        st.caption(PRIVACY)
     st.markdown("---")
-    
-    mode_options = ["Predefined Kolam", "Upload Image", "Draw Freehand", "Kaleidoscope Draw", "Conversational Drawing", "Generative Design", "Name Kolam"]
-    st.radio("Kolam Source", mode_options, key="current_mode")
-    
-    if st.session_state.get('last_mode') != st.session_state.current_mode:
-        st.session_state.last_mode = st.session_state.current_mode
-        st.session_state.pop('sound', None)  # or it would play again on coming back
-        # Fixed until the next visit: the canvas starts again whenever this changes
-        st.session_state.restored_drawing = st.session_state.saved_drawing
+
+# Above the columns: on a phone they stack, and the second one ends up below the whole page
+def open_page():
+    chosen = st.session_state.page_choice
+    st.session_state.current_mode = st.session_state.get("studio_mode", STUDIO_MODES[0]) if chosen == "Studio" else chosen
+
+def open_studio_mode():
+    st.session_state.current_mode = st.session_state.mode_choice
+
+page = st.session_state.current_mode if st.session_state.current_mode in STORY_PAGES else "Studio"
+st.session_state.page_choice = page
+with page_picker:
+    st.radio("Page", [*STORY_PAGES, "Studio"], key="page_choice", on_change=open_page, horizontal=True, label_visibility="collapsed")
+    if page == "Studio":
+        st.session_state.studio_mode = st.session_state.mode_choice = st.session_state.current_mode
+        st.radio("Kolam Source", STUDIO_MODES, key="mode_choice", on_change=open_studio_mode, horizontal=True)
+
+if st.session_state.get('last_mode') != st.session_state.current_mode:
+    st.session_state.last_mode = st.session_state.current_mode
+    st.session_state.pop('sound', None)  # or it would play again on coming back
+    # Fixed until the next visit: the canvas starts again whenever this changes
+    st.session_state.restored_drawing = st.session_state.saved_drawing
+
+col1, _ = st.columns([5, 1])
 
 # ---- Manual Controls ----
-with st.sidebar:
-    st.header("Manual Controls")
+if page in ("Studio", "Name Kolam"):  # the other pages have nothing to style
+    with st.sidebar:
+        st.header("Manual Controls")
 
-    # Coloring options with improved UI
-    with st.expander("🎨 Coloring Options", expanded=True):
-        st.color_picker("Background Color", key="bg_color")
-        st.markdown("---")
+        # Coloring options with improved UI
+        with st.expander("🎨 Coloring Options", expanded=True):
+            st.color_picker("Background Color", key="bg_color")
+            st.markdown("---")
         
-        dot_style = st.radio(
-            "Dot Color Style",
-            ["Solid Color", "Color Gradient"],
-            key="dot_color_style"
-        )
-
-        if dot_style == "Solid Color":
-            st.color_picker("Dot Color", key="solid_dot_color")
-        else: # "Color Gradient"
-            st.selectbox(
-                "Color Gradient",
-                options=['viridis', 'plasma', 'inferno', 'magma', 'cividis', 'rainbow', 'jet'],
-                key="color_gradient"
+            dot_style = st.radio(
+                "Dot Color Style",
+                ["Solid Color", "Color Gradient"],
+                key="dot_color_style"
             )
 
-    with st.expander("🎛 Shape & Style Settings", expanded=False):
-        st.slider("Dot Size", 1, 50, key="dot_size")
-        marker_options = {"Circle": "o", "Square": "s", "Diamond": "D", "Star": "*", "Point": "."}
-        marker_choice = st.selectbox("Dot Style", list(marker_options.keys()), key="dot_marker")
-        marker = marker_options[marker_choice]
-        st.slider("Opacity", 0.1, 1.0, key="opacity")
-        st.checkbox("Fill Kolam Shape", key="fill_shape")
-        st.checkbox("Show Grid", key="show_grid")
+            if dot_style == "Solid Color":
+                st.color_picker("Dot Color", key="solid_dot_color")
+            else: # "Color Gradient"
+                st.selectbox(
+                    "Color Gradient",
+                    options=['viridis', 'plasma', 'inferno', 'magma', 'cividis', 'rainbow', 'jet'],
+                    key="color_gradient"
+                )
+
+        with st.expander("🎛 Shape & Style Settings", expanded=False):
+            st.slider("Dot Size", 1, 50, key="dot_size")
+            marker_options = {"Circle": "o", "Square": "s", "Diamond": "D", "Star": "*", "Point": "."}
+            marker_choice = st.selectbox("Dot Style", list(marker_options.keys()), key="dot_marker")
+            marker = marker_options[marker_choice]
+            st.slider("Opacity", 0.1, 1.0, key="opacity")
+            st.checkbox("Fill Kolam Shape", key="fill_shape")
+            st.checkbox("Show Grid", key="show_grid")
         
-        st.markdown("**Transformations**")
-        if not 0.5 <= st.session_state.scale <= 3.0:
-            st.session_state.scale = min(3.0, max(0.5, st.session_state.scale))
-        st.slider("Scale", 0.5, 3.0, key="scale")
-        st.slider("Rotation (degrees)", 0, 360, key="rotation")
-        st.checkbox("Horizontal Mirror", key="horizontal_mirror")
-        st.checkbox("Vertical Mirror", key="vertical_mirror")
+            st.markdown("**Transformations**")
+            if not 0.5 <= st.session_state.scale <= 3.0:
+                st.session_state.scale = min(3.0, max(0.5, st.session_state.scale))
+            st.slider("Scale", 0.5, 3.0, key="scale")
+            st.slider("Rotation (degrees)", 0, 360, key="rotation")
+            st.checkbox("Horizontal Mirror", key="horizontal_mirror")
+            st.checkbox("Vertical Mirror", key="vertical_mirror")
 
 # ---- Main Content Area ----
 with col1:
     points = None
     canvas_width, canvas_height = 520, 480
 
-    if st.session_state.current_mode == "Predefined Kolam":
+    if page == "Discover Kolam":
+        st.header("Every morning, a drawing made to disappear")
+        st.markdown("""
+Before the day begins, millions of women in Tamil Nadu sweep the ground at their door and draw a **kolam** in rice flour.
+By evening, feet, wind and hungry ants have carried it away. The next day they draw a new one.
+""")
+        play_kolam(first_kolam("13 dots"), "discover_player")
+        st.markdown("""
+### 🙏 Why is it drawn?
+- **To welcome.** A kolam at the doorstep is a sign of good fortune. Many also believe it keeps harm out of the home.
+- **To give.** Ants, birds and insects eat the rice flour, so the day begins with a gift. Scholar Vijaya Nagarajan calls this "feeding a thousand souls".
+- **To mark life.** Special kolams are drawn for festivals, births and weddings. In the month of Margazhi, from mid-December to mid-January, streets fill with them and towns hold contests. The harvest festival Pongal follows.
+
+### 👩 Who keeps it alive?
+Women, who learn it from their elders. Many keep a notebook of designs and trade the hardest ones.
+
+### 📐 The mathematics inside
+A kolam begins with a grid of dots, the **pulli**. In a **sikku kolam** the line loops around the dots, crosses itself and ends where it began.
+Drawing all of it in one unbroken line takes planning, and is a matter of pride.
+
+### 🗺️ One art, many names
+| Name | Where |
+|---|---|
+| Kolam | Tamil Nadu, Kerala |
+| Muggu | Andhra Pradesh, Telangana |
+| Rangole | Karnataka |
+
+Other regions have floor arts of their own, such as Rangoli in Maharashtra, Alpana in Bengal and Mandana in Rajasthan.
+
+### 🏛️ A recognised heritage
+India's list of intangible cultural heritage, kept by the Sangeet Natak Akademi, includes
+"Kolam: Ritualistic Threshold Drawings and Designs of Tamil Nadu".
+""")
+        st.success("👆 Now try it: open **Draw Your First Kolam**, or see your own name in **Name Kolam**.")
+        st.caption("Sources: [Sangeet Natak Akademi, heritage list](https://sangeetnatak.gov.in/sections/ICH) and its [kolam entry](https://sangeetnatak.gov.in/public/uploads/events/16478855876442.pdf) · [Sahapedia, Significance of Kolam in Tamil Culture](https://www.sahapedia.org/significance-of-kolam-tamil-culture) · [Vijaya Nagarajan, Feeding a Thousand Souls, Oxford University Press](https://global.oup.com/academic/product/feeding-a-thousand-souls-9780190858070) · [Wikipedia, Kolam](https://en.wikipedia.org/wiki/Kolam)")
+
+    elif page == "Draw Your First Kolam":
+        st.header("Draw your first kolam")
+        st.markdown("""
+1. **Place the dots.** Watch the grid of pulli appear.
+2. **Follow the line.** See how it bends around each dot and crosses itself.
+3. **Draw it yourself.** Press the button and trace it with your finger or mouse.
+""")
+        level = st.radio("Size", list(FIRST_KOLAMS), horizontal=True)
+        play_kolam(first_kolam(level), "first_player")
+        st.info("On the ground, take a pinch of rice flour between thumb and forefinger, and let it fall in a thin line as your hand moves.")
+
+    elif st.session_state.current_mode == "Predefined Kolam":
         st.subheader("📚 Predefined Kolam Library")
-        choice = st.selectbox("Choose a Kolam Pattern", list(PREMADE_PATTERNS.keys()),
-                              index=list(PREMADE_PATTERNS.keys()).index(st.session_state.current_pattern) if st.session_state.current_pattern in PREMADE_PATTERNS else 0)
-        if choice != st.session_state.current_pattern:
-            st.session_state.current_pattern = choice
+        def choose_pattern():
+            st.session_state.current_pattern = st.session_state.pattern_choice
             if st.session_state.chitra_activated:
-                speak_text(f"Selected {choice}")
+                speak_text(f"Selected {st.session_state.pattern_choice}")
+        # Set through its key: a changing index would make it a new widget, which forgets every second choice
+        st.session_state.pattern_choice = st.session_state.current_pattern
+        choice = st.selectbox("Choose a Kolam Pattern", list(PREMADE_PATTERNS.keys()),
+                              key="pattern_choice", on_change=choose_pattern)
         points = load_pattern(PREMADE_PATTERNS[choice])
         if points is None:
             st.error(f"⚠ Could not load {choice}. Please check the file path.")
@@ -636,6 +715,8 @@ with col1:
         if name_size(typed):
             kolam = write_name(clean_name(typed))
             st.markdown(f"**{kolam.summary}**")
+            play_kolam(kolam, "name_player", typed.strip())
+            st.markdown("#### 🎨 Style and download")
             name_png = show_kolam(kolam.points, figsize=(8, 8))
             show_actions(kolam.points, name_png, "name_kolam.png", kolam)
         elif typed.strip():
@@ -643,7 +724,7 @@ with col1:
 
         st.markdown("---")
         st.subheader("🔎 Read a Name Kolam")
-        name_image = kept_uploader("Upload a name kolam: the downloaded PNG, a screenshot, or a clear photo of the whole kolam", "saved_name_image")
+        name_image = kept_uploader("Upload a name kolam: a name card, the downloaded PNG, a screenshot, or a clear photo of the whole kolam", "saved_name_image")
         if name_image is not None:
             found = name_in_image(name_image.getvalue())
             if found:
@@ -691,9 +772,10 @@ with col1:
         st.info("👆 Choose or upload a Kolam pattern to get started!")
 
 # ---- Footer ----
-st.markdown("---")
-st.markdown("### 🌟 Enhanced Accessibility Features with Chitra")
-st.markdown("""
+if page == "Studio":
+    st.markdown("---")
+    st.markdown("### 🌟 Enhanced Accessibility Features with Chitra")
+    st.markdown("""
 - 🎤 **Chitra Voice Assistant**: Your personal AI companion with natural conversation
 - 🔮 **Generative Design Mode**: Chitra creates traditional one-line kolams around a grid of dots, or builds on your existing design.
 - ✍️ **Name Kolam**: Turns a name into a one-line kolam, and reads the name back from a picture of it.
@@ -706,19 +788,6 @@ st.markdown("""
 - 🎨 **Vector Graphics**: Download scalable SVG files for high-quality prints
 - 📊 **Educational Analysis**: Learn about the mathematics and culture behind Kolam patterns
 - 🌐 **Grid Display**: Visual grid overlay to help with pattern alignment
-""")
-
-st.markdown("### 📚 About Kolam")
-st.markdown("""
-Kolam is a traditional art form from Tamil Nadu, India, where intricate geometric patterns are drawn with rice flour. 
-These patterns are not just decorative but embody deep mathematical principles including:
-
-- **Topology**: Study of spatial properties
-- **Graph Theory**: Analysis of connections and networks  
-- **Symmetry**: Rotational and reflective balance
-- **Fractals**: Self-similar patterns at different scales
-
-This application, enhanced with Chitra your voice assistant, helps preserve and study this beautiful mathematical art form while making it accessible to everyone through natural conversation and voice commands.
 """)
 
 play_pending_audio()

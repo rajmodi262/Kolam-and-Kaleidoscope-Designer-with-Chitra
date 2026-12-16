@@ -18,7 +18,8 @@ import kolam_core
 import sikku
 
 MODES = ["Predefined Kolam", "Upload Image", "Draw Freehand", "Kaleidoscope Draw",
-         "Conversational Drawing", "Generative Design", "Name Kolam"]
+         "Conversational Drawing", "Generative Design"]
+STORY_PAGES = ["Discover Kolam", "Draw Your First Kolam", "Name Kolam"]
 
 
 @pytest.fixture(autouse=True)
@@ -40,7 +41,7 @@ def spoken(monkeypatch):
 
 def open_app(**state):
     at = AppTest.from_file(str(APP_DIR / "kolam.py"), default_timeout=60)
-    for key, value in state.items():
+    for key, value in {"current_mode": "Predefined Kolam", **state}.items():
         at.session_state[key] = value
     at.run()
     assert not at.exception
@@ -73,11 +74,12 @@ def test_mode_loads(mode):
 @pytest.mark.parametrize("command,mode", [
     ("predefined", MODES[0]), ("upload", MODES[1]), ("freehand", MODES[2]),
     ("kaleidoscope", MODES[3]), ("conversational drawing", MODES[4]), ("generative design", MODES[5]),
-    ("name kolam", MODES[6])])
+    ("name kolam", STORY_PAGES[2])])
 def test_chat_mode_switch_updates_radio(command, mode, spoken):
     start = MODES[1] if mode == MODES[0] else MODES[0]
     at = say(open_app(chitra_activated=True, current_mode=start), command)
-    assert widget(at.radio, "Kolam Source").value == mode
+    assert at.session_state.current_mode == mode
+    assert widget(at.radio, "Page" if mode in STORY_PAGES else "Kolam Source").value == mode
     assert [m["content"] for m in at.session_state.messages if m["role"] == "user"] == [command]
     assert at.session_state.messages[-1]["role"] == "assistant"
     assert len(spoken) == 2  # welcome, then the reply
@@ -289,8 +291,8 @@ def test_name_kolam_is_shown_played_analyzed_and_kept(spoken):
     assert len(at.get("audio")) == 1
     say(at, "analyze")
     assert has_heading(at, "Pattern Analysis")
-    widget(at.radio, "Kolam Source").set_value("Predefined Kolam").run()
-    widget(at.radio, "Kolam Source").set_value("Name Kolam").run()
+    widget(at.radio, "Page").set_value("Studio").run()
+    widget(at.radio, "Page").set_value("Name Kolam").run()
     assert widget(at.text_input, "Name").value == "Raj"
     assert not at.get("audio")  # and it does not start again by itself
     say(at, "reset")
@@ -331,3 +333,74 @@ def test_uploaded_dot_kolam_is_recreated(spoken):
     assert has_heading(at, "Pattern Analysis")
     widget(at.radio, "Show").set_value("Outline of the picture").run()
     assert not at.exception and has_heading(at, "Your Kolam Creation")
+
+
+def test_every_pattern_choice_counts():
+    at = open_app()
+    for name in ("Lotus Kolam", "Star Kolam", "Simple Kolam", "Star Kolam"):
+        widget(at.selectbox, "Choose a Kolam Pattern").set_value(name).run()
+        assert widget(at.selectbox, "Choose a Kolam Pattern").value == at.session_state.current_pattern == name
+
+
+def test_visitors_start_with_the_story():
+    at = AppTest.from_file(str(APP_DIR / "kolam.py"), default_timeout=60).run()
+    assert not at.exception
+    assert at.session_state.current_mode == "Discover Kolam"
+    assert not any(r.label == "Kolam Source" for r in at.radio)
+
+
+@pytest.mark.parametrize("page", STORY_PAGES)
+def test_pages_keep_the_studio_as_it_was(page):
+    at = open_app(current_mode="Generative Design", bg_color="#102040", kolam_name="Raj")
+    widget(at.radio, "Page").set_value(page).run()
+    assert not at.exception and not at.error
+    assert at.session_state.current_mode == page
+    widget(at.radio, "Page").set_value("Studio").run()
+    assert at.session_state.current_mode == "Generative Design"
+    assert at.session_state.bg_color == "#102040"
+
+
+@pytest.mark.parametrize("command, page", [
+    ("tell me about kolam", "Discover Kolam"), ("teach me to draw", "Draw Your First Kolam"), ("my name is Raj", "Name Kolam"),
+])
+def test_chitra_opens_the_story_pages(command, page):
+    at = say(open_app(chitra_activated=True), command)
+    assert widget(at.radio, "Page").value == page
+
+
+def test_chitra_leaves_the_story_for_the_studio():
+    at = say(open_app(chitra_activated=True, current_mode="Discover Kolam"), "lotus")
+    assert widget(at.radio, "Kolam Source").value == "Predefined Kolam"
+
+
+def test_player_gets_one_closed_line_and_every_dot():
+    kolam = sikku.generate_sikku_kolam(5, "diamond", 1, seed=0)
+    paths = kolam_core.kolam_paths(kolam)
+    assert len(paths["paths"]) == 1 and paths["paths"][0].startswith("M") and paths["paths"][0].endswith("Z")
+    assert len(paths["dots"]) == 13 and paths["dots"][0] == [5, 1]  # the top dot comes first
+
+
+def test_card_code_opens_the_app():
+    rows = kolam_core.qr_rows("https://kolam-chitra.streamlit.app")
+    image = np.array([[0 if cell == "1" else 255 for cell in row] for row in rows], np.uint8).repeat(8, 0).repeat(8, 1)
+    assert cv2.QRCodeDetector().detectAndDecode(image)[0] == "https://kolam-chitra.streamlit.app"
+
+
+def test_name_is_read_from_a_card():
+    """Same layout as drawCard in player/index.html: the kolam 800 wide at (140, 180) on a 1080 x 1350 card."""
+    kolam = sikku.name_kolam("RAJ")
+    card = np.full((1350, 1080, 3), (38, 59, 110), np.uint8)
+    for curve in kolam.curves:
+        for points in curve * 800 / (2 * kolam.size) + [140, 180]:
+            t = np.linspace(0, 1, 20)[:, None]
+            line = (1 - t)**3 * points[0] + 3 * t * (1 - t)**2 * points[1] + 3 * t**2 * (1 - t) * points[2] + t**3 * points[3]
+            cv2.polylines(card, [line.round().astype(int)], False, (236, 248, 255), 7, cv2.LINE_AA)
+    for x, y in kolam.dots:
+        cv2.circle(card, (round(140 + x * 800 / (2 * kolam.size)), round(180 + y * 800 / (2 * kolam.size))), 7, (236, 248, 255), -1, cv2.LINE_AA)
+    rows = kolam_core.qr_rows("https://kolam-chitra.streamlit.app")
+    code = np.array([[0 if cell == "1" else 255 for cell in row] for row in rows], np.uint8).repeat(6, 0).repeat(6, 1)
+    card[1100:1100 + len(code), 810:810 + len(code)] = code[..., None]
+    at = open_app(current_mode="Name Kolam")
+    at.file_uploader[0].set_value(("card.jpg", cv2.imencode(".jpg", card)[1].tobytes(), "image/jpeg")).run()
+    assert not at.exception
+    assert [t.value for t in at.text] == ["RAJ"]

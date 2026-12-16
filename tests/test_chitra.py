@@ -118,6 +118,8 @@ def test_command(state, command, key, expected):
         allowed |= {"trigger_generation", "current_mode"}
     if key in ("current_pattern", "trigger_generation"):
         allowed.add("current_mode")
+    if key == "bg_color":
+        allowed.add("solid_dot_color")  # changes when the kolam would disappear
     assert {k for k in state if state[k] != before.get(k)} <= allowed
 
 
@@ -433,3 +435,17 @@ def test_play_needs_a_kolam(state):
     assert "my name is" in say("play the kolam") and "trigger_sound" not in state
     say("my name is Raj", "play the kolam")
     assert state.trigger_sound
+
+
+@pytest.mark.parametrize("before, command, after", [
+    ("#000000", "black background", "#FFFFFF"),
+    ("#000000", "blue background", "#FFFFFF"),
+    ("#FFFFFF", "white background", "#000000"),
+    ("#000000", "yellow background", "#000000"),
+    ("#FF0000", "white background", "#FF0000"),
+])
+def test_kolam_stays_visible_on_a_new_background(state, before, command, after):
+    state.solid_dot_color = before
+    reply = say(command)
+    assert state.solid_dot_color == after
+    assert ("stands out" in reply) == (before != after)
