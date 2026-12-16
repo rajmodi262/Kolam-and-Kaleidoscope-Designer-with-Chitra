@@ -130,7 +130,8 @@ class Kolam:
     @cached_property
     def points(self):
         """line_points followed by a small disc for every dot."""
-        r, a = np.meshgrid([0, DOT_RADIUS / 2, DOT_RADIUS], np.linspace(0, 2 * np.pi, 12, endpoint=False))
+        rings = max(3, 15 // self.size)  # dots are bigger on small kolams
+        r, a = np.meshgrid(np.linspace(0, DOT_RADIUS, rings), np.linspace(0, 2 * np.pi, 6 * (rings - 1), endpoint=False))
         disc = np.column_stack(((r * np.cos(a)).ravel(), (r * np.sin(a)).ravel()))
         return np.vstack([self.line_points] + [(disc + dot) * 250 / self.size for dot in sorted(self.dots)])
 
@@ -150,6 +151,11 @@ class Kolam:
             groups.append(group)
         return len(groups)
 
+    @property
+    def _ends(self):
+        """Twice the middle of the dots, across and down. A grid read from a picture may not be square."""
+        return tuple(min(side) + max(side) for side in zip(*self.dots))
+
     def _unchanged_by(self, move, turns_walls):
         swap = {CROSS: CROSS, UPRIGHT: FLAT, FLAT: UPRIGHT} if turns_walls else {w: w for w in (CROSS, UPRIGHT, FLAT)}
         return {move(*dot) for dot in self.dots} == self.dots and \
@@ -158,22 +164,34 @@ class Kolam:
     @property
     def rotation_order(self):
         """4, 2 or 1: how many times the kolam fits onto itself in a full turn."""
-        end = 2 * self.size
-        if self._unchanged_by(lambda x, y: (end - y, x), True): return 4
-        return 2 if self._unchanged_by(lambda x, y: (end - x, end - y), False) else 1
+        wide, high = self._ends
+        if wide == high and self._unchanged_by(lambda x, y: (wide - y, x), True): return 4
+        return 2 if self._unchanged_by(lambda x, y: (wide - x, high - y), False) else 1
 
     @property
     def mirror_lines(self):
-        end = 2 * self.size
+        wide, high = self._ends
         return sum(self._unchanged_by(*mirror) for mirror in (
-            (lambda x, y: (end - x, y), False), (lambda x, y: (x, end - y), False),
-            (lambda x, y: (y, x), True), (lambda x, y: (end - y, end - x), True)))
+            (lambda x, y: (wide - x, y), False), (lambda x, y: (x, high - y), False),
+            (lambda x, y: (y, x), True), (lambda x, y: (wide - y, high - x), True)))
 
     @property
     def summary(self):
         count = len(self.loops)
         lines = "One unbroken line loops" if count == 1 else f"{count} closed lines loop"
         return f"{lines} around {len(self.dots)} dots, with {self.crossings} crossings."
+
+    @property
+    def principles(self):
+        """The rules this kolam was designed by, as (name, description)."""
+        rows = [sum(y == row for _, y in self.dots) for row in sorted({y for _, y in self.dots})]
+        turns, mirrors, bends = self.rotation_order, self.mirror_lines, len(self.nodes) - self.crossings
+        return [
+            ("Dot grid", f"{len(self.dots)} dots in rows of {', '.join(map(str, rows))}"),
+            ("Line", "one unbroken line" if len(self.loops) == 1 else f"{len(self.loops)} closed lines"),
+            ("Between neighboring dots", f"the line crosses {self.crossings} times and bends away {bends} times"),
+            ("Symmetry", (f"looks the same {turns} times in a full turn" if turns > 1 else "no turning symmetry") +
+             (f", with {mirrors} mirror line{'s' if mirrors > 1 else ''}" if mirrors else ", and no mirror lines"))]
 
 
 def generate_sikku_kolam(size=5, layout="diamond", complexity=3, seed=None):

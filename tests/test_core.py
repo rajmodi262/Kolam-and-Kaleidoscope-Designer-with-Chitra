@@ -322,8 +322,8 @@ def _picture(kolam, **style):
 @pytest.mark.parametrize("name", ["RAJ", "PRATIYUSH SHARMA", "कोलम"])
 def test_kolam_is_read_from_its_picture(name, style):
     kolam = sikku.name_kolam(name)
-    found = core.read_square_kolam(_picture(kolam, **style))
-    assert found.nodes == kolam.nodes and sikku.read_name(found) == name
+    found, unsure = core.read_kolam(_picture(kolam, **style))
+    assert not unsure and found.nodes == kolam.nodes and sikku.read_name(found) == name
 
 
 def test_kolam_is_read_from_a_tilted_shaded_photo():
@@ -332,14 +332,14 @@ def test_kolam_is_read_from_a_tilted_shaded_photo():
     tilt = cv2.getPerspectiveTransform(np.float32([[0, 0], [w, 0], [w, h], [0, h]]),
                                        np.float32([[150, 120], [w - 60, 60], [w - 20, h - 40], [40, h - 100]]))
     photo = cv2.warpPerspective(img, tilt, (w, h), borderValue=(120, 140, 160)) * np.linspace(0.5, 1, w)[None, :, None]
-    found = core.read_square_kolam(cv2.imencode(".jpg", photo.astype(np.uint8))[1].tobytes())
+    found, _ = core.read_kolam(cv2.imencode(".jpg", photo.astype(np.uint8))[1].tobytes())
     assert sikku.read_name(found) == "RAJ"
 
 
 @pytest.mark.parametrize("data", [b"not an image", cv2.imencode(".png", np.full((60, 60), 255, np.uint8))[1].tobytes(),
                                   cv2.imencode(".png", np.random.default_rng(0).integers(0, 255, (300, 300), np.uint8))[1].tobytes()])
 def test_no_kolam_in_the_picture(data):
-    assert core.read_square_kolam(data) is None
+    assert core.read_kolam(data) is None
 
 
 def test_sound_repeats_four_times_for_four_fold_symmetry():
@@ -349,3 +349,51 @@ def test_sound_repeats_four_times_for_four_fold_symmetry():
     quarter = int(0.2 * core.SOUND_RATE) * len(kolam.loops[0]) // 4
     # The first second has no earlier notes ringing in it, so compare the next two phrases
     assert np.allclose(sound[quarter:2 * quarter], sound[2 * quarter:3 * quarter], atol=0.02)
+
+
+@pytest.mark.parametrize("size, layout", [(3, "square"), (5, "diamond"), (6, "square"), (7, "diamond"), (11, "diamond")])
+def test_any_dot_kolam_is_rebuilt_from_its_picture(size, layout):
+    for seed in range(3):
+        kolam = sikku.generate_sikku_kolam(size, layout, 5, seed)
+        rebuilt, unsure = core.read_kolam(_picture(kolam))
+        assert (rebuilt.size, rebuilt.dots, rebuilt.nodes, unsure) == (size, kolam.dots, kolam.nodes, [])
+
+
+def test_kolam_with_round_loops_and_a_rectangular_grid_is_rebuilt():
+    """Drawn by other means than ours: arcs of circles, as in books. Three rows of two separate loops side by side."""
+    img = canvas(600, 20, 3)
+    for x in (150, 250, 350, 450):
+        for y in (200, 300, 400):
+            cv2.circle(img, (x, y), 6, (240, 240, 240), -1, cv2.LINE_AA)
+            cv2.circle(img, (x, y), 33, (240, 240, 240), 2, cv2.LINE_AA)
+    kolam, _ = core.read_kolam(cv2.imencode(".png", img)[1].tobytes())
+    assert len(kolam.dots) == len(kolam.loops) == 12 and kolam.crossings == 0
+    assert (kolam.rotation_order, kolam.mirror_lines) == (2, 2)
+    assert kolam.principles[0] == ("Dot grid", "12 dots in rows of 4, 4, 4")
+
+
+@pytest.mark.parametrize("path", JPGS, ids=lambda p: p.stem)
+def test_flower_kolams_are_not_mistaken_for_dot_kolams(path):
+    assert core.read_kolam(path.read_bytes()) is None
+
+
+def test_unclear_places_are_reported():
+    kolam = sikku.generate_sikku_kolam(7, "square", 5, seed=1)
+    img = cv2.imdecode(np.frombuffer(_picture(kolam), np.uint8), cv2.IMREAD_COLOR)
+    clean = cv2.imencode(".png", img)[1].tobytes()
+    dots = core._find_dots(255 - cv2.threshold(img[..., 0], 127, 255, cv2.THRESH_BINARY)[1])
+    first, second = sorted(dots.tolist(), key=lambda d: (round(d[1] / 20), d[0]))[16:18]
+    x, y = np.mean([first, second], axis=0).astype(int)
+    cv2.circle(img, (int(x), int(y)), 28, (255, 255, 255), -1)  # the powder is gone here
+    _, unsure = core.read_kolam(cv2.imencode(".png", img)[1].tobytes())
+    assert len(unsure) == 1 and core.read_kolam(clean)[1] == []
+
+
+def test_image_that_unpacks_to_gigabytes_is_refused_unopened(monkeypatch):
+    import struct
+    import zlib
+    header = struct.pack(">IIBBBBB", 40000, 40000, 8, 0, 0, 0, 0)
+    chunk = lambda name, body: struct.pack(">I", len(body)) + name + body + struct.pack(">I", zlib.crc32(name + body))
+    bomb = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(b"\0" * 99)) + chunk(b"IEND", b"")
+    monkeypatch.setattr(core.cv2, "imdecode", lambda *a: pytest.fail("it was unpacked"))
+    assert core.image_bytes_to_points(bomb) is None and core.read_kolam(bomb) is None

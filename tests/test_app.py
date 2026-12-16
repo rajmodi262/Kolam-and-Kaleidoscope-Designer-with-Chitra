@@ -310,3 +310,23 @@ def test_name_is_read_from_a_picture(data, found):
     assert not at.exception
     assert [t.value for t in at.text] == ([found] if found else [])
     assert bool(at.error) == (not found)
+
+
+def test_uploaded_dot_kolam_is_recreated(spoken):
+    kolam = sikku.generate_sikku_kolam(5, "diamond", 5, seed=1)
+    png = BytesIO()
+    kolam_core.draw_kolam_static(kolam.points, dot_size=5).savefig(png, format="png", dpi=150)
+    at = open_app(chitra_activated=True, current_mode="Upload Image")
+    say(at, "play the kolam")
+    assert "recreated from a picture" in spoken[-1]
+    at.file_uploader[0].set_value(("k.png", png.getvalue(), "image/png")).run()
+    assert not at.exception and at.session_state.uploaded_kolam.nodes == kolam.nodes
+    assert "I recreated the kolam" in spoken[-1]
+    assert any("13 dots in rows of 1, 3, 5, 3, 1" in m.value for m in at.markdown)
+    said = len(spoken)
+    say(at, "play the kolam")
+    assert len(spoken) == said and len(at.get("audio")) == 1
+    say(at, "analyze")
+    assert has_heading(at, "Pattern Analysis")
+    widget(at.radio, "Show").set_value("Outline of the picture").run()
+    assert not at.exception and has_heading(at, "Your Kolam Creation")

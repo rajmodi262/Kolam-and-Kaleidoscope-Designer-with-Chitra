@@ -18,7 +18,7 @@ def speak_text(text):
     """Queue Chitra's reply; play_pending_audio() shows it and plays it in the user's browser."""
     st.session_state.pending_speech = text
 
-@st.cache_data(max_entries=50, show_spinner=False)
+@st.cache_data(max_entries=50, ttl=3600, show_spinner=False)
 def _synthesize(text):
     """Return MP3 bytes, or raise if Google is unreachable or too slow."""
     # gTTS sends one request per comma by default; one token makes it pack 100 characters into each
@@ -223,9 +223,10 @@ def _run_command(prompt):
 
     if has(text, "play|hear|listen") or has(text, "(?:kolam|pattern|design) (?:sound|music)"):
         ready = name_size(state.kolam_name) if state.current_mode == "Name Kolam" else \
+            state.get("uploaded_kolam") if state.current_mode == "Upload Image" else \
             state.current_mode == "Generative Design" and state.generated_kolam
         if not ready:
-            return "I can play traditional kolams and name kolams. Say 'my name is' with a name, or 'traditional style' and then 'generate now'. Then ask me again."
+            return "I can play traditional kolams, name kolams and dot kolams recreated from a picture. Say 'my name is' with a name, or 'traditional style' and then 'generate now'. Then ask me again."
         state.trigger_sound = True
         return "Listen to your kolam."
 

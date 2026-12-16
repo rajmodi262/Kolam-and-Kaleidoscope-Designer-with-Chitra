@@ -1,0 +1,5 @@
+[server]
+maxUploadSize = 20  # MB
+
+[client]
+showErrorDetails = "type"  # visitors see no file paths or code; the log has the full error

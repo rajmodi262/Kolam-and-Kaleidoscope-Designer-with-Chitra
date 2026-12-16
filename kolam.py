@@ -12,11 +12,11 @@ from streamlit_mic_recorder import mic_recorder
 
 from chitra import (handle_chat_prompt, play_pending_audio, render_drawn_objects,
                     render_drawn_objects_to_points, speak_text, transcribe_audio)
-from kolam_core import (SOUND_RATE, SVG_AVAILABLE, analyze_kolam, analyze_mask_enhanced, apply_glow_effect,
+from kolam_core import (MAX_PIXELS, SOUND_RATE, SVG_AVAILABLE, analyze_kolam, analyze_mask_enhanced, apply_glow_effect,
                         calculate_symmetry_properties, create_kolam_svg, create_svg, draw_kolam_static,
                         generate_educational_analysis, generate_new_kolam,
-                        image_bytes_to_points, kolam_sound, load_pattern_as_points, paths_to_mask,
-                        points_to_mask, points_view, read_square_kolam, smooth_path, transform_points)
+                        image_bytes_to_points, is_safe_image, kolam_sound, load_pattern_as_points, paths_to_mask,
+                        points_to_mask, points_view, read_kolam, smooth_path, transform_points)
 from sikku import clean_name, generate_sikku_kolam, name_kolam, name_size, read_name
 
 APP_DIR = Path(__file__).parent
@@ -38,13 +38,16 @@ PREMADE_PATTERNS = {
 kaleidoscope = components.declare_component("kaleidoscope", path=str(APP_DIR / "kaleidoscope"))
 
 load_pattern = st.cache_data(load_pattern_as_points)
-read_upload = st.cache_data(image_bytes_to_points, max_entries=10)
-write_name = st.cache_data(name_kolam, max_entries=50, show_spinner=False)
+# ttl: what visitors give the app should not stay in memory for long
+read_upload = st.cache_data(image_bytes_to_points, max_entries=10, ttl=3600)
+write_name = st.cache_data(name_kolam, max_entries=50, ttl=3600, show_spinner=False)
 
-@st.cache_data(max_entries=10, show_spinner="Reading the kolam...")
+rebuild_kolam = st.cache_data(read_kolam, max_entries=10, ttl=3600, show_spinner="Reading the kolam...")
+
+@st.cache_data(max_entries=10, ttl=3600, show_spinner="Reading the kolam...")
 def name_in_image(data):
-    kolam = read_square_kolam(data)
-    return kolam and read_name(kolam)
+    found = read_kolam(data)
+    return found and read_name(found[0])
 
 def kept_uploader(label, slot):
     """A file uploader whose file survives leaving the page."""
@@ -67,8 +70,11 @@ def speak_once(event, text):
         if st.session_state.chitra_activated:
             speak_text(text)
 
-def show_kolam(points, figsize, view=None):
-    """Draw points with the sidebar's style settings; returns a function that builds the PNG."""
+def show_kolam(points, figsize, view=None, marks=()):
+    """Draw points with the sidebar's style settings; returns a function that builds the PNG.
+
+    marks: places to circle in red, on the page only.
+    """
     gradient = st.session_state.dot_color_style == "Color Gradient"
     style = dict(
         dot_color=np.arange(len(points)) if gradient else st.session_state.solid_dot_color,
@@ -83,6 +89,8 @@ def show_kolam(points, figsize, view=None):
         view=view,
     )
     fig = draw_kolam_static(points, **style)
+    if len(marks):
+        fig.axes[0].scatter(*np.transpose(marks), s=300, facecolors="none", edgecolors="red", linewidths=2, zorder=5)
     st.pyplot(fig)
 
     def png():
@@ -258,6 +266,8 @@ for key in ('gen_symmetry', 'gen_complexity', 'gen_style', 'gen_variation', 'gen
     st.session_state[key] = st.session_state[key]
 if 'base_points_for_generation' not in st.session_state: st.session_state.base_points_for_generation = None
 
+PRIVACY = "🔒 Privacy: when you use Chitra, your voice recordings and the text of her replies are sent to Google. Typed commands are not, but her spoken reply may repeat them, such as a name. Pictures, drawings and names stay on the app's server: they are held in memory for a while and never saved to disk."
+
 # ---- Main Streamlit App UI ----
 st.title("🎨 Accessible Kolam & Kaleidoscope Designer with Chitra")
 st.markdown("### Voice-Enabled Pattern Creation with Your Personal Assistant")
@@ -265,6 +275,7 @@ st.markdown("### Voice-Enabled Pattern Creation with Your Personal Assistant")
 # Chitra activation section
 if not st.session_state.chitra_activated:
     st.info("👋 Meet Chitra, your personal voice assistant for creating beautiful Kolam patterns!")
+    st.caption(PRIVACY)
     if st.button("🚀 Activate Chitra"):
         st.session_state.chitra_activated = True
         st.rerun()
@@ -294,6 +305,9 @@ with st.sidebar:
         with col_mic2:
             if st.button("🆘 Ask for Help", help="Get help from Chitra"):
                 st.session_state.messages.append({"role": "assistant", "content": handle_chat_prompt("help")})
+
+        with st.expander("🔒 Privacy"):
+            st.caption(PRIVACY)
 
         if audio_data and audio_data.get("bytes"):
             with st.spinner("🔄 Chitra is listening..."):
@@ -412,13 +426,33 @@ with col1:
     elif st.session_state.current_mode == "Upload Image":
         st.subheader("📁 Upload Your Kolam Image")
         uploaded_file = kept_uploader("Choose an image file", "saved_upload")
+        st.session_state.uploaded_kolam = None
         if uploaded_file is not None:
             points = read_upload(uploaded_file.getvalue())
-            if points is not None and points.size > 0:
+            rebuilt = rebuild_kolam(uploaded_file.getvalue())
+            if rebuilt and st.radio("Show", ["Recreated kolam", "Outline of the picture"], horizontal=True) == "Recreated kolam":
+                kolam, unsure = rebuilt
+                points = None
+                st.session_state.uploaded_kolam = kolam
+                st.session_state.base_points_for_generation = kolam.points
+                st.success("✅ I found the dots and the line, and drew this kolam again from its design. Compare it with your picture, as rough or faint drawings can be misread.")
+                speak_once(uploaded_file.file_id, f"I recreated the kolam in your picture. {kolam.summary}")
+                st.markdown("#### 📐 Design Principles\n" + "\n".join(f"- **{name}**: {text}" for name, text in kolam.principles))
+                if unsure:
+                    st.warning(f"Compare the {len(unsure)} places circled in red with your picture: I could not see clearly how the line runs there. A sharper picture may help.")
+                before, after = st.columns(2)
+                before.image(uploaded_file, caption="Your picture")
+                with after:
+                    rebuilt_png = show_kolam(kolam.points, figsize=(8, 8), marks=np.array(unsure) * 250 / kolam.size)
+                    st.caption("Recreated")
+                show_actions(kolam.points, rebuilt_png, "recreated_kolam.png", kolam)
+            elif points is not None and points.size > 0:
                 st.success("✅ Image uploaded and processed successfully!")
+                if not rebuilt:
+                    st.caption("This is the outline of your picture. To recreate a kolam exactly, I need a straight grid of dots with closed lines around them, seen from above.")
                 speak_once(uploaded_file.file_id, "Perfect! I've processed your uploaded image successfully.")
             else:
-                st.error("❌ Could not process the uploaded image.")
+                st.error(f"❌ Could not process the uploaded image. Use a PNG or JPG of at most {MAX_PIXELS // 10**6 - 1} megapixels.")
                 speak_once(uploaded_file.file_id, "I'm sorry, I had trouble processing your uploaded image. Please try a different image.")
 
     elif st.session_state.current_mode == "Draw Freehand":
@@ -455,7 +489,9 @@ with col1:
             st.markdown("#### 🖼️ Reference Image")
             st.info("Upload a Kolam pattern to use as a visual guide while you draw.")
             reference_image = kept_uploader("Upload reference image", "saved_reference")
-            if reference_image is not None:
+            if reference_image is not None and not is_safe_image(reference_image.getvalue()):
+                st.error("❌ This picture is damaged or too large.")
+            elif reference_image is not None:
                 st.image(reference_image, caption="Your Reference Pattern")
             else:
                 st.markdown("Your reference image will appear here once uploaded.")
@@ -652,7 +688,8 @@ st.markdown("""
 - 🎤 **Chitra Voice Assistant**: Your personal AI companion with natural conversation
 - 🔮 **Generative Design Mode**: Chitra creates traditional one-line kolams around a grid of dots, or builds on your existing design.
 - ✍️ **Name Kolam**: Turns a name into a one-line kolam, and reads the name back from a picture of it.
-- 🎵 **Hear a Kolam**: Plays the line of a traditional or name kolam as music.
+- 📐 **Recreate a Kolam**: Upload a picture of a dot kolam to see its design principles and an exact redrawing.
+- 🎵 **Hear a Kolam**: Plays the line of a traditional, name or recreated kolam as music.
 - 🗣️ **Conversational Drawing**: A new mode for visually impaired users to create art through voice commands.
 - 🔊 **Audio Feedback**: Chitra speaks to you with a clear, friendly voice  
 - ⌨️ **Keyboard Accessible**: All controls work with keyboard navigation

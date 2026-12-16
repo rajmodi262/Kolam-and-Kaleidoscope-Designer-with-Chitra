@@ -1,10 +1,13 @@
-streamlit
-opencv-python-headless
-scikit-image
-scipy
-matplotlib
-svgwrite
-streamlit-drawable-canvas>=0.13
-streamlit-mic-recorder
-SpeechRecognition
-gTTS
+# Exact versions, so an update elsewhere cannot break the app. Run the tests after changing one.
+streamlit==1.68.0
+numpy==2.4.6
+pillow==13.0.0
+opencv-python-headless==5.1.0.95
+scikit-image==0.26.0
+scipy==1.17.1
+matplotlib==3.11.2
+svgwrite==1.4.3
+streamlit-drawable-canvas==0.13.0
+streamlit-mic-recorder==0.0.8
+SpeechRecognition==3.18.0
+gTTS==2.5.4

@@ -1,11 +1,13 @@
 """Kolam image processing, geometry, rendering and analysis. No Streamlit in here."""
 import math
+from io import BytesIO
 
 import cv2
 import matplotlib
 import matplotlib.colors
 import numpy as np
 from matplotlib.figure import Figure
+from PIL import Image
 from scipy.interpolate import splprep, splev
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import minimum_spanning_tree
@@ -13,7 +15,7 @@ from scipy.spatial import cKDTree
 from skimage.measure import label
 from skimage.morphology import skeletonize
 
-from sikku import CROSS, DOT_RADIUS, FLAT, NAME_SIZES, UPRIGHT, Kolam, dot_grid, node_orbits
+from sikku import CROSS, DOT_RADIUS, FLAT, UPRIGHT, Kolam
 
 MAX_IMAGE_SIDE = 1000  # larger images are shrunk to this before processing
 MAX_GENERATED_POINTS = 250_000  # about one second to draw
@@ -104,8 +106,20 @@ def generate_new_kolam(base_points, symmetry_order=6, complexity=3, style='loopy
     # Translate points back to their original position
     return final_points + center
 
+MAX_PIXELS = 51_000_000  # a 50 megapixel phone photo
+
+def is_safe_image(data):
+    """Reads only the header: a file of a few KB can unpack to gigabytes and take the app down for everyone."""
+    try:
+        with Image.open(BytesIO(data)) as img:
+            return img.width * img.height <= MAX_PIXELS
+    except Exception:  # not an image, or one that Pillow itself finds too large
+        return False
+
 def _decode_bgr(data):
-    """Decode image bytes to 8-bit BGR, flattening transparency. None if undecodable."""
+    """Decode image bytes to 8-bit BGR, flattening transparency. None if undecodable or too large."""
+    if not is_safe_image(data):
+        return None
     buf = np.frombuffer(data, dtype=np.uint8)
     try:
         raw = cv2.imdecode(buf, cv2.IMREAD_UNCHANGED)
@@ -115,6 +129,9 @@ def _decode_bgr(data):
             return cv2.imdecode(buf, cv2.IMREAD_COLOR)  # also applies EXIF rotation
     except cv2.error:  # empty data or absurd dimensions
         return None
+    shrink = 2 * MAX_IMAGE_SIDE / max(raw.shape[:2])
+    if shrink < 1:  # blending needs several times the memory of the picture
+        raw = cv2.resize(raw, None, fx=shrink, fy=shrink, interpolation=cv2.INTER_AREA)
     if raw.dtype == np.uint16:
         raw = (raw // 257).astype(np.uint8)
     alpha = raw[..., 3:].astype(np.float32) / 255
@@ -477,57 +494,121 @@ def analyze_kolam(kolam):
                     mirror_lines=kolam.mirror_lines)
     return mask, results, skel, symmetry
 
-def read_square_kolam(data):
-    """The Kolam on a square grid of dots in an image (bytes) of a name kolam, or None. Takes some tilt and shadow."""
+def _find_dots(mask):
+    """Centers of the small solid pieces of ink that are alike in size: the dots, plus perhaps some specks."""
+    _, _, stats, centers = cv2.connectedComponentsWithStats(mask)
+    w, h, area = stats[1:, 2], stats[1:, 3], stats[1:, 4]
+    longest = np.maximum(w, h)
+    solid = (longest < 1.8 * np.minimum(w, h)) & (longest < max(mask.shape) / 10) & (area > 0.55 * w * h) & (area > 3)
+    if not solid.any():
+        return np.empty((0, 2), np.float32)
+    typical = np.median(np.sort(area[solid])[-(solid.sum() + 1) // 2:])  # specks are smaller than dots
+    return centers[1:][solid & (area > 0.3 * typical) & (area < 3 * typical)].astype(np.float32)
+
+def _fit_grid(dots):
+    """Number the dots by column and row, also in a tilted picture: {(column, row): index into dots}."""
+    tree = cKDTree(dots)
+    pitch = np.median(tree.query(dots, k=2)[0][:, 1])
+    best = {}
+    for seed in np.argsort(np.linalg.norm(dots - np.median(dots, axis=0), axis=1))[:5]:
+        near = dots[tree.query_ball_point(dots[seed], 1.3 * pitch)] - dots[seed]
+        near = near[np.any(near != 0, axis=1)]
+        flat = np.abs(near[:, 0]) >= np.abs(near[:, 1])
+        if not flat.any() or flat.all():
+            continue
+        # Steps to the next column and row. Each dot passes on what it measured, which follows the perspective.
+        right, down = near[flat][0], near[~flat][0]
+        right, down = right * np.sign(right[0]), down * np.sign(down[1])
+        if abs(right @ down) > 0.5 * np.linalg.norm(right) * np.linalg.norm(down):
+            continue
+        found, queue = {(0, 0): seed}, [((0, 0), right, down)]
+        for (col, row), right, down in queue:
+            here = dots[found[col, row]]
+            for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                cell, step = (col + dx, row + dy), dx * right + dy * down
+                gap, index = tree.query(here + step)
+                if cell in found or gap > 0.3 * np.linalg.norm(step):
+                    continue
+                found[cell] = index
+                seen = (dots[index] - here) * (dx + dy)
+                queue.append((cell, (right + seen) / 2, down) if dx else (cell, right, (down + seen) / 2))
+        if len(found) > len(best) and len(set(found.values())) == len(found):
+            best = found
+    return best
+
+MAX_DOTS_ACROSS = 25
+
+def read_kolam(data):
+    """Rebuild the sikku kolam in an image (bytes): (Kolam, nodes it is not sure of), or None if there is none.
+
+    Needs a straight grid of dots with closed lines around them. Takes any two colors, some tilt and some shadow.
+    """
     img = _decode_bgr(data)
     if img is None:
         return None
-    shrink = min(1, 1400 / max(img.shape[:2]))
-    img = cv2.resize(img, None, fx=shrink, fy=shrink, interpolation=cv2.INTER_AREA)
+    scale = 1400 / max(img.shape[:2])
+    if scale < 1:
+        img = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+    elif scale > 2:  # thin lines in small pictures
+        img = cv2.resize(img, None, fx=min(scale / 2, 4), fy=min(scale / 2, 4), interpolation=cv2.INTER_CUBIC)
     # Ink is whatever differs from the paper around it, so any two colors and uneven light will do
     paper = cv2.medianBlur(img, min(255, max(img.shape[:2]) // 6 | 1))
     ink = cv2.GaussianBlur(cv2.absdiff(img, paper).max(axis=2), (0, 0), 1)
-    _, mask = cv2.threshold(ink, 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU)
-
-    # The line is the largest piece of ink; the dots are the small round pieces inside it
-    _, _, stats, centers = cv2.connectedComponentsWithStats(mask)
-    if len(stats) < 2:
+    level, mask = cv2.threshold(ink, 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU)
+    dots = _find_dots(mask)
+    if not 5 <= len(dots) <= 3000:
         return None
-    left, top, width, height, _ = stats[1 + np.argmax(stats[1:, 2] * stats[1:, 3])]
-    x, y = centers.T
-    w, h, area = stats[:, 2], stats[:, 3], stats[:, 4]
-    inside = (x > left) & (x < left + width) & (y > top) & (y < top + height)
-    blobs = inside & (np.maximum(w, h) < 2 * np.minimum(w, h)) & (np.maximum(w, h) < max(width, height) / 14)
-    if not blobs.any():
-        return None
-    blobs &= area > 0.3 * np.median(np.sort(area[blobs])[-sum(blobs) // 2:])  # drop specks
-    dots = centers[blobs].astype(np.float32)
-    size = math.isqrt(len(dots))
-    if size not in NAME_SIZES or size ** 2 != len(dots):
+    found = _fit_grid(dots)
+    if len(found) < max(5, 0.6 * len(dots)):
         return None
 
-    # Straighten the picture: first from the four corner dots, then from all of them
-    last, unit = 2 * size - 1, 24
-    corners = np.float32([dots[np.argmin(dots @ side)] for side in ((1, 1), (-1, 1), (-1, -1), (1, -1))])
-    to_grid = cv2.getPerspectiveTransform(corners, np.float32([(1, 1), (last, 1), (last, last), (1, last)]))
-    grid = np.round((cv2.perspectiveTransform(dots[None], to_grid)[0] - 1) / 2) * 2 + 1
-    if {tuple(dot) for dot in grid.astype(int).tolist()} != dot_grid(size, "square"):
+    # Columns and rows become the odd coordinates of a Kolam, with the shorter side in the middle
+    cells = np.array(list(found))
+    cells -= cells.min(axis=0)
+    size = int(cells.max()) + 1
+    if size > MAX_DOTS_ACROSS or cells.max(axis=0).min() == 0:
         return None
-    to_grid, _ = cv2.findHomography(dots, grid.astype(np.float32))
-    flat = cv2.warpPerspective(ink, np.diag([unit, unit, 1]) @ to_grid, (2 * size * unit,) * 2).astype(np.float32)
+    grid = 2 * (cells + (size - 1 - cells.max(axis=0)) // 2) + 1
+    unit = 24  # pixels per grid unit in the straightened picture, which has a margin of one unit
+    to_grid, _ = cv2.findHomography(dots[list(found.values())], (grid + 1).astype(np.float32) * unit, cv2.RANSAC, unit / 2)
+    if to_grid is None:
+        return None
+    flat = cv2.warpPerspective(ink, to_grid, ((2 * size + 2) * unit,) * 2).astype(np.float32)
+    flat = np.minimum(flat / max(2 * level, 1), 1)
+    dots = frozenset((int(x), int(y)) for x, y in grid)
 
-    # Between two dots, compare the ink where the strands would run for each setting
-    t = np.linspace(-0.25, 0.25, 9)
-    gap = np.full_like(t, 0.22)
-    strands = {CROSS: np.r_[np.c_[t, t], np.c_[t, -t]],
-               UPRIGHT: np.r_[np.c_[gap, t], np.c_[-gap, t]], FLAT: np.r_[np.c_[t, gap], np.c_[t, -gap]]}
-    nodes = {}
-    for node in (node for orbit in node_orbits(dot_grid(size, "square"), size) for node in orbit):
-        def strength(wall):
-            col, row = np.round((strands[wall] + node) * unit).astype(int).T
-            return flat[row, col].mean()
-        nodes[node] = max(strands, key=strength)
-    return Kolam(size, frozenset(dot_grid(size, "square")), nodes)
+    # Look at each node for a cross, or for a strand on both sides of an upright or a lying wall
+    t = np.linspace(-0.15, 0.15, 7)
+    gaps = np.linspace(0.14, 0.5, 10)
+    far = np.array([-0.35, -0.3, 0.3, 0.35])
+    def ink_at(node, dx, dy):
+        x = np.clip(np.round((node[0] + 1 + dx) * unit), 0, flat.shape[1] - 1).astype(int)
+        y = np.clip(np.round((node[1] + 1 + dy) * unit), 0, flat.shape[0] - 1).astype(int)
+        return flat[y, x]
+    def strand(node, side, upright, gaps=gaps):
+        away, along = np.meshgrid(side * gaps, t, indexing="ij")
+        return ink_at(node, *((away, along) if upright else (along, away))).mean(axis=1).max()
+    nodes, unsure = {}, []
+    for x, y in dots:
+        for node, other in (((x + 1, y), (x + 2, y)), ((x, y + 1), (x, y + 2))):
+            if other not in dots:
+                continue
+            # Ink where the strands run, less ink where that setting leaves the paper empty
+            middle = ink_at(node, 0 * t, 0 * t).mean()
+            beside = max(ink_at(node, far, 0 * far).mean(), ink_at(node, 0 * far, far).mean())
+            fit = {CROSS: np.r_[ink_at(node, 1.4 * t, 1.4 * t), ink_at(node, 1.4 * t, -1.4 * t)].mean() - beside,
+                   UPRIGHT: min(strand(node, 1, True), strand(node, -1, True)) - middle,
+                   FLAT: min(strand(node, 1, False), strand(node, -1, False)) - middle}
+            second, first = sorted(fit, key=fit.get)[1:]
+            nodes[node] = first
+            if fit[first] < 0.35 or fit[first] - fit[second] < 0.3:
+                unsure.append(node)
+    # The line must also turn around the outside of the grid; flowers drawn over dots do not
+    outside = [strand((x + dx, y + dy), 1, dx != 0, np.linspace(-0.5, 0.5, 21))
+               for x, y in dots for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)) if (x + 2 * dx, y + 2 * dy) not in dots]
+    if len(unsure) > 0.25 * len(nodes) or np.mean(np.array(outside) > 0.4) < 0.7:
+        return None
+    return Kolam(size, dots, nodes), unsure
 
 SOUND_RATE = 22050
 MAX_SOUND = 40  # seconds

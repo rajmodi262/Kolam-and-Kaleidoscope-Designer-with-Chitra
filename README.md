@@ -93,8 +93,9 @@ The application is built as a **multi-mode Streamlit web app** that allows users
 ## ✅ Key Features
 
 - **7 distinct creation modes**: Predefined, Upload, Freehand, Kaleidoscope, Conversational, Generative Design, and Name Kolam
+- **Recreate a Kolam**: Upload a picture of a dot kolam to get its design principles and an exact redrawing
 - **Name Kolam**: Turns a name into a symmetric one-line kolam, and reads the name back from a picture of it
-- **Hear a Kolam**: Plays the line of a traditional or name kolam as music
+- **Hear a Kolam**: Plays the line of a traditional, name or recreated kolam as music
 - **Chitra Voice Assistant**: Full natural language interaction, voice command processing, and spoken audio feedback via Google TTS
 - **Conversational Drawing**: Visually impaired users can say "draw a big circle in the center" and Chitra draws it
 - **Generative Design**: Generate traditional sikku kolams, one unbroken line looping around a grid of dots, or decorate an existing pattern
@@ -143,7 +144,8 @@ Kolam-and-Kaleidoscope-Designer-with-Chitra/
 ├── sikku.py                  # Kolam format (dots and crossings) and traditional generator
 ├── kaleidoscope/index.html   # Kaleidoscope drawing tool (Streamlit component)
 ├── index.html                # Project website (GitHub Pages)
-├── requirements.txt          # Python dependencies
+├── requirements.txt          # Python dependencies, in tested versions
+├── .streamlit/config.toml    # Upload limit and error display
 ├── tests/                    # Automated tests
 ├── simple kolam.jpg          # Sample predefined Kolam — Simple pattern
 ├── lotus kolam.jpg           # Sample predefined Kolam — Lotus pattern
@@ -184,13 +186,20 @@ Name Kolam               ← A name hidden in one line
 
 ### 2. 📁 Upload Image
 
-**Purpose:** Let users upload their own Kolam photograph or scan.
+**Purpose:** Let users upload their own Kolam photograph or scan, and recreate it if it is a dot kolam.
 
 **Process:**
 1. User uploads a PNG/JPG file through Streamlit's file uploader
-2. Bytes are decoded with `cv2.imdecode`
+2. Files over 20 MB or 50 megapixels are refused, then the bytes are decoded with `cv2.imdecode`
 3. Same pipeline as Predefined mode: grayscale → threshold → skeletonize → points
 4. Chitra gives voice confirmation on success or failure
+
+**Recreating a dot (sikku) kolam:** `read_kolam()` in `kolam_core.py` finds the dots, works out their rows and columns even in a tilted picture, straightens it, and decides for every two neighboring dots whether the line crosses or bends away. From that the app:
+- lists the design principles: the dot grid, the number of lines, the crossings and the symmetry
+- draws the kolam again exactly, with PNG, SVG, analysis and sound
+- circles in red the places it could not see clearly
+
+It needs a straight grid of up to 25 dots across with closed lines around them. Other kolams, such as flowers or drawings without dots, are shown as an outline.
 
 ---
 
@@ -268,10 +277,10 @@ See the [Generative Design Algorithm](#generative-design-algorithm) section for 
 - On an odd square grid, a symmetric one-line kolam has exactly two settings at every group of four nodes that keep the line unbroken. Each group therefore stores one bit, and the name is written as those bits (`name_kolam()` in `sikku.py`)
 - Grids run from 7 to 21 dots across, the smallest that fits. Up to 39 plain English letters fit, or up to 15 characters (letters and vowel signs) in Tamil, Hindi and other scripts
 - At least 8 spare bits are filled from the name itself, so a misread kolam is almost always refused instead of giving a wrong name
-- `read_square_kolam()` in `kolam_core.py` finds the dots in a picture, straightens it with them, and measures each crossing and bend; `read_name()` turns those back into the name
+- `read_kolam()` in `kolam_core.py` reads the dots and the line from a picture, as in Upload Image; `read_name()` turns those back into the name
 - This is a way to hide a name, not encryption: anyone with the app can read it
 
-**🎵 Hear Kolam** plays the line as music, here and for traditional kolams: crossings are drum beats, and notes rise away from the middle.
+**🎵 Hear Kolam** plays the line as music, here and for traditional and recreated kolams: crossings are drum beats, and notes rise away from the middle.
 
 ---
 
@@ -388,7 +397,7 @@ The `generate_new_kolam()` function takes an existing point cloud and creates a 
 
 ## 📊 Kolam Analysis Engine
 
-Triggered by the "🔍 Analyze Kolam" button (or Chitra's "analyze" command), the analysis runs in three tabs. Traditional kolams are counted exactly from their structure (`analyze_kolam()`); every other pattern is measured from its pixels, which is approximate on dense designs.
+Triggered by the "🔍 Analyze Kolam" button (or Chitra's "analyze" command), the analysis runs in three tabs. Traditional, name and recreated kolams are counted exactly from their structure (`analyze_kolam()`); every other pattern is measured from its pixels, which is approximate on dense designs.
 
 ### Tab 1 — Technical Analysis
 
@@ -549,12 +558,19 @@ python -m pytest tests
 
 ---
 
+## 🔒 Privacy
+
+- Voice recordings and the text of Chitra's replies are sent to Google (Speech Recognition and Text-to-Speech). Typed commands are not, but a spoken reply may repeat them
+- Pictures, drawings and names stay on the server running the app, in memory, and are not saved to disk
+
+---
+
 ## ⚠️ Known Limitations & Future Scope
 
 ### Limitations
 
 - Google Speech Recognition and gTTS require an active internet connection
-- Reading a name kolam has been tested on downloads and simulated photos, not yet on real photos
+- Reading a kolam from a picture has been tested on digital drawings and simulated photos, not yet on real photos. Faint or very uneven floor drawings may be refused or misread in places
 - Conversational drawing supports only basic shapes (circle, square, triangle, star, line)
 
 ### Future Scope
