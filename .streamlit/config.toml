@@ -2,4 +2,11 @@
 maxUploadSize = 20  # MB
 
 [client]
+toolbarMode = "viewer"  # no developer buttons
 showErrorDetails = "type"  # visitors see no file paths or code; the log has the full error
+
+[theme]
+primaryColor = "#A4492A"
+backgroundColor = "#FFFBF4"
+secondaryBackgroundColor = "#F4E8D8"
+textColor = "#33190F"

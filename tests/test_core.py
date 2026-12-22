@@ -1,6 +1,7 @@
 import re
 import sys
 import time
+import zlib
 from io import BytesIO
 from pathlib import Path
 
@@ -40,8 +41,7 @@ def polygon(n):
 
 def counts(mask):
     r = core.analyze_mask_enhanced(mask)[0]
-    return tuple(r[k] for k in ("Connected Components", "Endpoints", "T-junctions", "Crossings",
-                                "Number of Cycles", "Euler Characteristic"))
+    return tuple(r[k] for k in ("Separate Pieces", "Loose Ends", "Side Branches", "Crossings", "Enclosed Areas"))
 
 
 def circle(m, w): cv2.circle(m, (100, 100), 60, 255, w)
@@ -54,9 +54,9 @@ def ring_in_ring(m, w): circle(m, w); cv2.circle(m, (100, 100), 30, 255, w)
 def overlapping(m, w): cv2.circle(m, (75, 100), 45, 255, w); cv2.circle(m, (125, 100), 45, 255, w)
 
 
-SHAPES = [(circle, (1, 0, 0, 0, 1, 0)), (line, (1, 2, 0, 0, 0, 1)), (tee, (1, 3, 1, 0, 0, 1)),
-          (plus, (1, 4, 0, 1, 0, 1)), (oblique, (1, 4, 0, 1, 0, 1)), (theta, (1, 0, 2, 0, 2, -1)),
-          (ring_in_ring, (2, 0, 0, 0, 2, 0)), (overlapping, (1, 0, 0, 2, 3, -2))]
+SHAPES = [(circle, (1, 0, 0, 0, 1)), (line, (1, 2, 0, 0, 0)), (tee, (1, 3, 1, 0, 0)),
+          (plus, (1, 4, 0, 1, 0)), (oblique, (1, 4, 0, 1, 0)), (theta, (1, 0, 2, 0, 2)),
+          (ring_in_ring, (2, 0, 0, 0, 2)), (overlapping, (1, 0, 0, 2, 3))]
 
 
 @pytest.mark.parametrize("width", [1, 2, 3, 5, 8])
@@ -78,8 +78,8 @@ def test_topology_survives_points_to_mask(draw, expected, scale, rotation):
 
 def test_blank_mask():
     results, skel = core.analyze_mask_enhanced(canvas())
-    assert results["Connected Components"] == 0 and not skel.any()
-    assert core.generate_educational_analysis(None, results, {})["overview"]
+    assert results["Separate Pieces"] == 0 and not skel.any()
+    assert core.explain(results, None, False)
 
 
 # ---- points_to_mask ----
@@ -100,7 +100,7 @@ def test_points_to_mask_bridges_spacing_but_not_strokes():
 
 def test_points_to_mask_keeps_dot_grid_apart():
     grid = np.array([(x, y) for x in range(5) for y in range(5)], float)
-    assert counts(core.points_to_mask(grid)) == (25, 0, 0, 0, 0, 25)
+    assert counts(core.points_to_mask(grid)) == (25, 0, 0, 0, 0)
 
 
 # ---- Symmetry ----
@@ -114,13 +114,23 @@ def test_symmetry_order(vertices, order):
     assert 0.9 < props["symmetry_confidence"] <= 1
 
 
+@pytest.mark.parametrize("symmetry", ["quarter turns", "half turn", "mirror"])
+def test_nearly_symmetric_kolams_are_not_called_symmetric(symmetry):
+    """Read from a picture, where the structure is not known. Such kolams come close to symmetries they do not have."""
+    for seed in range(4):
+        kolam = sikku.generate_sikku_kolam(7, "diamond", 5, seed, symmetry)
+        found = core.calculate_symmetry_properties(kolam.points)
+        turns = found["likely_symmetry_order"] if found["symmetry_confidence"] > core.CLEAR else 1
+        assert (turns, found["mirror_lines"]) == (kolam.rotation_order, kolam.mirror_lines)
+
+
 def test_asymmetric_shapes_have_low_confidence():
     rng = np.random.default_rng(0)
     shapes = [outline([[0, 0], [2, 0], [.3, 1.4]]), outline([[0, 0], [1, 0], [1, .3], [.3, .3], [.3, 2], [0, 2]]),
               rng.random((800, 2)) * [300, 100], np.cumsum(rng.normal(size=(3000, 2)), 0) * 5,
-              np.full((5, 2), 3.0)]
+              np.full((5, 2), 3.0), rng.random((30000, 2)) * 300]  # dense ink fits itself at any angle
     for points in shapes:
-        assert core.calculate_symmetry_properties(points)["symmetry_confidence"] < 0.7
+        assert core.calculate_symmetry_properties(points)["symmetry_confidence"] < core.CLEAR
 
 
 # ---- Drawing ----
@@ -238,18 +248,7 @@ def test_load_pattern_matches_bytes_and_handles_unicode_path(tmp_path):
     assert np.array_equal(core.load_pattern_as_points(str(path)), core.image_bytes_to_points(path.read_bytes()))
 
 
-# ---- Generation, SVG, strokes, glow ----
-
-@pytest.mark.parametrize("style", ["loopy", "spiky", "floral"])
-def test_generate(style):
-    same = core.generate_new_kolam(np.full((4, 2), 5.0), style=style)
-    assert np.isfinite(same).all()
-    small = core.generate_new_kolam(outline(polygon(4), 50), 6, 3, style, 0)
-    assert len(small) == 6 * 50 * {"loopy": 12, "spiky": 5, "floral": 14}[style]
-    dense = core.generate_new_kolam(np.random.default_rng(0).random((30000, 2)) * 900, 16, 10, style)
-    assert len(dense) <= core.MAX_GENERATED_POINTS
-    assert np.ptp(dense, axis=0).min() > 800
-
+# ---- SVG, strokes ----
 
 def test_svg():
     points = outline([[0, 0], [3, 0], [3, 1], [0, 1]])
@@ -275,30 +274,22 @@ def test_smooth_path():
         assert np.array_equal(core.smooth_path(short), short)
 
 
-def test_glow_is_rgb():
-    mask = canvas()
-    circle(mask, 3)
-    assert tuple(core.apply_glow_effect(mask, "#00FFFF").reshape(-1, 3).max(0)) == (0, 255, 255)
-    assert tuple(core.apply_glow_effect(mask, "#FF0000").reshape(-1, 3).max(0)) == (255, 0, 0)
-
-
 # ---- Whole pipeline on the bundled patterns ----
 
-# lotus is taller than wide, so only 2-fold; cycles: areas over 12 px enclosed in the jpg (simple: by its closed-up lines)
-@pytest.mark.parametrize("name, order, cycles", [("lotus", 2, 53), ("simple", 4, 16), ("star", 5, 223)])
+# cycles: areas enclosed in the pictures of tools/draw_samples.py
+@pytest.mark.parametrize("name, order, cycles", [("lotus", 8, 42), ("simple", 4, 17), ("star", 5, 21)])
 def test_bundled_pattern(name, order, cycles):
     start = time.perf_counter()
     points = core.load_pattern_as_points(str(ROOT / f"{name} kolam.jpg"))
     assert len(points) > 1000
     props = core.calculate_symmetry_properties(points)
-    assert props["likely_symmetry_order"] == order and props["symmetry_confidence"] > 0.7
+    assert props["likely_symmetry_order"] == order and props["symmetry_confidence"] > core.CLEAR
     results, _ = core.analyze_mask_enhanced(core.points_to_mask(points))
-    assert results["Number of Cycles"] == pytest.approx(cycles, rel=0.1)
+    assert results["Enclosed Areas"] == pytest.approx(cycles, rel=0.1)
     assert results["Crossings"] > 0
-    assert core.generate_educational_analysis(points, results, props)["overview"]
+    assert any(str(order) in line for line in core.explain(results, props, False))
     assert len(core.create_svg(points)) < 500_000
     render(core.draw_kolam_static(points, view=core.points_view(points)))
-    render(core.draw_kolam_static(core.generate_new_kolam(points, 16, 10, "floral")))
     print(name, results, props, round(time.perf_counter() - start, 2))
     assert time.perf_counter() - start < 15
 
@@ -339,7 +330,7 @@ def test_kolam_is_read_from_a_tilted_shaded_photo():
 @pytest.mark.parametrize("data", [b"not an image", cv2.imencode(".png", np.full((60, 60), 255, np.uint8))[1].tobytes(),
                                   cv2.imencode(".png", np.random.default_rng(0).integers(0, 255, (300, 300), np.uint8))[1].tobytes()])
 def test_no_kolam_in_the_picture(data):
-    assert core.read_kolam(data) is None
+    assert core.read_kolam(data).endswith(".")  # the reason, to show to the visitor
 
 
 def test_sound_repeats_four_times_for_four_fold_symmetry():
@@ -374,7 +365,7 @@ def test_kolam_with_round_loops_and_a_rectangular_grid_is_rebuilt():
 
 @pytest.mark.parametrize("path", JPGS, ids=lambda p: p.stem)
 def test_flower_kolams_are_not_mistaken_for_dot_kolams(path):
-    assert core.read_kolam(path.read_bytes()) is None
+    assert isinstance(core.read_kolam(path.read_bytes()), str)
 
 
 def test_unclear_places_are_reported():
@@ -396,7 +387,7 @@ def test_image_that_unpacks_to_gigabytes_is_refused_unopened(monkeypatch):
     chunk = lambda name, body: struct.pack(">I", len(body)) + name + body + struct.pack(">I", zlib.crc32(name + body))
     bomb = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(b"\0" * 99)) + chunk(b"IEND", b"")
     monkeypatch.setattr(core.cv2, "imdecode", lambda *a: pytest.fail("it was unpacked"))
-    assert core.image_bytes_to_points(bomb) is None and core.read_kolam(bomb) is None
+    assert core.image_bytes_to_points(bomb) is None and isinstance(core.read_kolam(bomb), str)
 
 
 @pytest.mark.parametrize("size, size_mm", [(3, 3000), (7, 300), (21, 100)])
@@ -419,3 +410,67 @@ def test_dxf_has_the_right_size_and_follows_the_curves(size, size_mm):
     true = (true - (low[0], high[1])) * np.array([1, -1]) * size_mm / (high - low).max()
     middles = (xy + np.roll(xy, -1, axis=0)) / 2 if len(kolam.loops) == 1 else xy
     assert core.cKDTree(true).query(middles)[0].max() < 0.1
+
+
+@pytest.mark.parametrize("kolam", [sikku.name_kolam("India"), sikku.generate_sikku_kolam(5, "diamond", 5, seed=1)])
+def test_floor_guide_is_a_two_page_pdf(kolam):
+    pdf = core.create_floor_guide(kolam, 15)
+    assert pdf.startswith(b"%PDF") and b"/Count 2" in pdf
+
+
+def test_design_data_rebuilds_the_kolam():
+    import json
+    kolam = sikku.generate_sikku_kolam(5, "diamond", 5, seed=2)
+    saved = json.loads(core.create_kolam_json(kolam, number=2))
+    again = sikku.Kolam(saved["size"], frozenset(map(tuple, saved["dots"])), {(x, y): wall for x, y, wall in saved["nodes"]})
+    assert again.nodes == kolam.nodes and again.dots == kolam.dots and saved["number"] == 2
+
+
+def test_sample_photo_is_read_without_a_mistake():
+    found, unsure = core.read_kolam((ROOT / "sample floor photo.jpg").read_bytes())
+    assert found.nodes == sikku.generate_sikku_kolam(5, "diamond", 5, 3).nodes and not unsure
+
+
+def test_flour_half_as_bright_is_read():
+    from tools.simulate_photos import photo
+    kolam = sikku.generate_sikku_kolam(7, "diamond", 5, 305)
+    found, _ = core.read_kolam(photo(kolam, 0.02, np.random.default_rng(5004), faint=0.5))
+    assert found.nodes == kolam.nodes
+
+
+def test_symmetry_does_not_undo_a_clear_change_by_the_maker():
+    kolam = sikku.generate_sikku_kolam(5, "diamond", 5, seed=3)
+    changed = dict(kolam.nodes)
+    node = next(node for node, wall in changed.items() if wall == "x" and 2 < node[0] < 8 and 2 < node[1] < 8)
+    changed[node] = "|"
+    found, unsure = core.read_kolam(_picture(sikku.Kolam(kolam.size, kolam.dots, changed)))
+    assert found.nodes == changed and not unsure
+
+
+@pytest.mark.parametrize("gap", [5, 15, 50])
+def test_floor_guide_dots_are_evenly_spaced_on_paper(gap):
+    """The dots as they stand in the PDF, read back from its drawing commands."""
+    kolam = sikku.generate_sikku_kolam(5, "diamond", 5, 3)
+    streams = [zlib.decompress(part.split(b"endstream")[0].strip(b"\r\n")) for part in core.create_floor_guide(kolam, gap).split(b"stream\n")[1::1]
+               if part[:1] == b"x"]
+    pages = [np.array([[float(v) for v in m] for m in re.findall(rb"1 0 0 1 ([\d.-]+) ([\d.-]+) cm /M\d Do", text)]) for text in streams]
+    pages = [np.cumsum(moves, axis=0) for moves in pages if len(moves)]  # each dot is placed from the one before
+    assert len(pages) == 2
+    for dots in pages:
+        columns, rows = (np.unique(dots[:, side].round(2)) for side in (0, 1))
+        assert len(dots) == 13 and len(columns) == len(rows) == 5
+        assert np.ptp(np.r_[np.diff(columns), np.diff(rows)]) < 0.05  # points, so 0.02 mm
+
+
+@pytest.mark.parametrize("drawing", ["dots", "dots and strokes", "circles"])
+def test_other_drawings_are_not_taken_for_a_kolam(drawing):
+    image = np.full((800, 800, 3), 255, np.uint8)
+    for x in range(160, 700, 120):
+        for y in range(160, 700, 120):
+            if "dots" in drawing:
+                cv2.circle(image, (x, y), 14, (0, 0, 0), -1)
+            if "circles" in drawing:
+                cv2.circle(image, (x, y), 45, (0, 0, 0), 6)
+    if "strokes" in drawing:
+        cv2.polylines(image, [np.random.default_rng(1).integers(80, 720, (12, 2)).astype(np.int32)], False, (0, 0, 0), 6)
+    assert isinstance(core.read_kolam(cv2.imencode(".png", image)[1].tobytes()), str)

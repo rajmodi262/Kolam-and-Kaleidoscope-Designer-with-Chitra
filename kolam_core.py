@@ -1,11 +1,14 @@
 """Kolam image processing, geometry, rendering and analysis. No Streamlit in here."""
+import json
 import math
+import textwrap
 from io import BytesIO
 
 import cv2
 import matplotlib
 import matplotlib.colors
 import numpy as np
+from matplotlib.backends.backend_pdf import PdfPages
 from matplotlib.figure import Figure
 from PIL import Image
 from scipy.interpolate import splprep, splev
@@ -15,10 +18,9 @@ from scipy.spatial import cKDTree
 from skimage.measure import label
 from skimage.morphology import skeletonize
 
-from sikku import CROSS, DOT_RADIUS, FLAT, UPRIGHT, Kolam
+from sikku import CROSS, DOT_RADIUS, FLAT, UPRIGHT, Kolam, read_name
 
 MAX_IMAGE_SIDE = 1000  # larger images are shrunk to this before processing
-MAX_GENERATED_POINTS = 250_000  # about one second to draw
 
 # Vector graphics support
 try:
@@ -26,85 +28,6 @@ try:
     SVG_AVAILABLE = True
 except ImportError:
     SVG_AVAILABLE = False
-
-def generate_new_kolam(base_points, symmetry_order=6, complexity=3, style='loopy', variation=0.1):
-    """
-    Generates a new Kolam design based on an existing set of points.
-    Dense bases are thinned so the result stays below MAX_GENERATED_POINTS.
-    """
-    if base_points is None or len(base_points) < 2:
-        return None
-
-    points_per_base = 1 + {'loopy': 8 + complexity, 'spiky': complexity + 1, 'floral': 10 + complexity}.get(style, 0)
-    max_base = MAX_GENERATED_POINTS // (symmetry_order * points_per_base)
-    center = np.mean(base_points, axis=0)
-    if len(base_points) > max_base:
-        base_points = base_points[np.linspace(0, len(base_points) - 1, max_base).astype(int)]
-    # Normalize points by shifting them to be centered around the origin
-    normalized_points = base_points - center
-
-    all_generated_points = []
-
-    # Get the distances of points from the center to use for scaling effects
-    distances = np.linalg.norm(normalized_points, axis=1)
-    max_dist = np.max(distances) or 1.0  # all points may coincide
-
-    for i in range(symmetry_order):
-        angle = i * (2 * np.pi / symmetry_order)
-        rot_matrix = np.array([[np.cos(angle), -np.sin(angle)],
-                               [np.sin(angle), np.cos(angle)]])
-        
-        # Rotate the entire base pattern for each symmetry sector
-        rotated_base = normalized_points.dot(rot_matrix.T)
-        
-        sector_points = []
-        for p, dist in zip(rotated_base, distances):
-            # Add the base rotated point
-            sector_points.append(p)
-
-            # Apply style-based modifications
-            if style == 'loopy':
-                # Create a small loop/circle around each point
-                radius = complexity * 2 * (dist / max_dist) # Scale loop size by distance from center
-                num_loop_points = 8 + complexity
-                loop_angles = np.linspace(0, 2 * np.pi, num_loop_points, endpoint=False)
-                loop_x = p[0] + radius * np.cos(loop_angles)
-                loop_y = p[1] + radius * np.sin(loop_angles)
-                sector_points.extend(np.column_stack([loop_x, loop_y]))
-
-            elif style == 'spiky':
-                # Create a line of points from the point towards the center
-                num_spike_points = complexity + 1
-                spike = np.linspace(p, p * 0.5, num_spike_points)
-                sector_points.extend(spike)
-
-            elif style == 'floral':
-                 # Create petal shapes originating from each point
-                petal_length = complexity * 4 * (dist / max_dist)
-                num_petal_points = 10 + complexity
-                petal_shape = np.sin(np.linspace(0, np.pi, num_petal_points))**2
-                
-                # Angle of the point relative to origin
-                point_angle = np.arctan2(p[1], p[0])
-                
-                # Create petal points along the direction from origin
-                petal_radii = np.linspace(0, petal_length, num_petal_points)
-                
-                petal_x = p[0] + (petal_radii * np.cos(point_angle)) + (petal_shape * 5 * np.cos(point_angle + np.pi/2))
-                petal_y = p[1] + (petal_radii * np.sin(point_angle)) + (petal_shape * 5 * np.sin(point_angle + np.pi/2))
-                sector_points.extend(np.column_stack([petal_x, petal_y]))
-
-        all_generated_points.append(np.array(sector_points))
-
-    final_points = np.vstack(all_generated_points)
-    
-    # Add random variation for an organic feel
-    if variation > 0:
-        noise = (np.random.rand(*final_points.shape) - 0.5) * (max_dist * variation)
-        final_points += noise
-
-    # Translate points back to their original position
-    return final_points + center
 
 MAX_PIXELS = 51_000_000  # a 50 megapixel phone photo
 
@@ -269,6 +192,8 @@ def create_svg(points, dot_color="black", bg_color="white", dot_size=3, width=80
                          stroke_width=round(diameter, 2), stroke_linecap="round", stroke_opacity=opacity))
     return dwg.tostring()
 
+CREDIT = "Kolam, the rice flour floor art of Tamil Nadu. Made with Echoes of Kolam."
+
 def create_kolam_svg(kolam, dot_color="black", bg_color="white", dot_size=3, width=800, height=600, *, cmap=None, opacity=1.0):
     """SVG of a sikku.Kolam as real curves and circles, which print and edit cleanly. Options as in create_svg."""
     ends = np.vstack(kolam.curves)[:, 0]
@@ -278,6 +203,7 @@ def create_kolam_svg(kolam, dot_color="black", bg_color="white", dot_size=3, wid
     stroke = max(math.sqrt(dot_size) * min(width, height) / 576, 0.5)
 
     dwg = svgwrite.Drawing(size=(width, height), debug=False)
+    dwg.set_desc("Kolam", CREDIT)
     dwg.add(dwg.rect(insert=(0, 0), size=(width, height), fill=bg_color))
     lines = dwg.add(dwg.g(fill="none", stroke_width=round(stroke, 2), stroke_linecap="round", stroke_linejoin="round",
                           stroke_opacity=opacity))
@@ -328,7 +254,7 @@ def create_kolam_dxf(kolam, size_mm=300):
 
     def place(xy):  # y points up in DXF
         return (np.asarray(xy) - (low[0], high[1])) * (scale, -scale)
-    tags = [0, "SECTION", 2, "ENTITIES"]
+    tags = [999, CREDIT, 0, "SECTION", 2, "ENTITIES"]
     for curve in kolam.curves:
         tags += [0, "POLYLINE", 8, "LINE", 66, 1, 70, 1, 10, 0.0, 20, 0.0, 30, 0.0]
         for x, y in place((weights @ curve).reshape(-1, 2)):
@@ -339,6 +265,58 @@ def create_kolam_dxf(kolam, size_mm=300):
         tags += [0, "CIRCLE", 8, "DOTS", 10, f"{x:.3f}", 20, f"{y:.3f}", 30, 0.0, 40, f"{DOT_RADIUS * scale:.3f}"]
     return "\n".join(map(str, tags + [0, "ENDSEC", 0, "EOF"])) + "\n"
 
+def create_kolam_json(kolam, **more):
+    """The design itself, to rebuild or study a kolam. The format is explained in docs/format.md."""
+    return json.dumps({"format": "echoes-of-kolam/1", **more, "size": kolam.size, "dots": sorted(map(list, kolam.dots)),
+                       "nodes": [[x, y, wall] for (x, y), wall in sorted(kolam.nodes.items())],
+                       "lines": len(kolam.loops), "crossings": kolam.crossings, "symmetry": kolam.symmetry_group})
+
+def create_floor_guide(kolam, gap_cm=10):
+    """A4 PDF for drawing a sikku.Kolam on the floor with its dots gap_cm apart: the kolam to copy, then only its dots.
+
+    Lines and dots are printed as thick as they should be on the floor. In simulated photos read_kolam() did best there.
+    """
+    ends = np.vstack(kolam.curves)[:, 0]
+    low, high = ends.min(axis=0), ends.max(axis=0)
+    wide, high_cm = (high - low) / 2 * gap_cm  # dots are 2 units apart
+    first, last = np.min(list(kolam.dots), axis=0), np.max(list(kolam.dots), axis=0)
+    center, reach = (low + high) / 2, (high - low).max() * 0.55 + 0.4  # leaves room for the numbers
+    point = 7.2 * 72 / (2 * reach)  # one unit on paper, in points
+    line, dot = 0.08, 0.18  # share of the gap between dots
+    steps = [
+        "Sweep the floor. A plain, dark floor and white rice flour work best.",
+        f"Mark the dots with chalk, {gap_cm} cm apart. The numbers show the cm from the first dot. Use a string to keep the rows straight.",
+        f"Put a round flour dot about {dot * gap_cm:.1f} cm wide on every mark.",
+        f"Draw the lines lightly in chalk first, less than {0.04 * gap_cm:.1f} cm off, and compare every crossing and bend with this sheet.",
+        f"Follow the chalk with flour, in a line about {line * gap_cm:.1f} cm wide and never over {0.15 * gap_cm:.1f} cm.",
+        "Take the photo from straight above, in even light, with the whole kolam and nothing else in it.",
+    ]
+    if kolam.rotation_order == 4:
+        steps.insert(3, "All four quarters are the same. After one quarter, turn this sheet a quarter turn and draw the same again.")
+    buf = BytesIO()
+    with PdfPages(buf) as pdf:
+        for title, notes in ((f"Floor guide: {wide / 100:.2f} m wide, {high_cm / 100:.2f} m high, {len(kolam.dots)} dots", steps),
+                             ("Practice sheet: draw the line around the dots", [])):
+            fig = Figure(figsize=(8.27, 11.69))
+            ax = fig.add_axes((0.535 / 8.27, 3.6 / 11.69, 7.2 / 8.27, 7.2 / 11.69))
+            ax.set(xlim=(center[0] - reach, center[0] + reach), ylim=(center[1] + reach, center[1] - reach))
+            ax.axis("off")
+            if notes:
+                t = np.linspace(0, 1, 16, endpoint=False)
+                weights = np.stack(((1 - t)**3, 3 * t * (1 - t)**2, 3 * t**2 * (1 - t), t**3), axis=1)
+                for curve in kolam.curves:
+                    ax.fill(*(weights @ curve).reshape(-1, 2).T, fill=False, edgecolor="black", linewidth=2 * line * point)
+                for side in (0, 1):
+                    for at in range(first[side], last[side] + 1, 2):
+                        where = (at, low[1] - 0.6) if side == 0 else (low[0] - 0.3, at)
+                        ax.text(*where, f"{(at - first[side]) // 2 * gap_cm}", ha="right" if side else "center", va="center", fontsize=8, color="0.4")
+            ax.scatter(*np.transpose(list(kolam.dots)), s=(2 * dot * point) ** 2, color="black", linewidths=0)
+            fig.text(0.5, 11.1 / 11.69, title, ha="center", fontsize=15, weight="bold")
+            for i, step in enumerate(notes, 1):
+                fig.text(0.07, (3.55 - 0.47 * i) / 11.69, "\n   ".join(textwrap.wrap(f"{i}. {step}", 100)), fontsize=10, va="center")
+            pdf.savefig(fig)
+    return buf.getvalue()
+
 def smooth_path(points, smooth_factor=200):
     """Smooth ONE stroke into smooth_factor points; strokes too short to smooth are returned as they are."""
     if len(points) < 2: return points
@@ -348,14 +326,6 @@ def smooth_path(points, smooth_factor=200):
     tck, u = splprep([distinct[:, 0], distinct[:, 1]], s=5.0)
     x_new, y_new = splev(np.linspace(0, 1, smooth_factor), tck)
     return np.vstack((x_new, y_new)).T
-
-def paths_to_mask(paths, canvas_width, canvas_height, stroke_width=3):
-    mask = np.zeros((canvas_height, canvas_width), dtype=np.uint8)
-    for p in paths:
-        pts = np.array(p, dtype=np.int32)
-        if pts.shape[0] > 1:
-             cv2.polylines(mask, [pts.reshape((-1,1,2))], False, 255, thickness=stroke_width, lineType=cv2.LINE_AA)
-    return mask
 
 def points_to_mask(points, size=420):
     """Rasterise points, fitted to a size x size uint8 mask (0/255), joining neighbours along a stroke.
@@ -388,62 +358,47 @@ def points_to_mask(points, size=420):
     mask[np.bincount(holes.ravel())[holes] <= reach ** 2 / 2] = 255
     return mask
 
-def apply_glow_effect(mask, glow_color_hex="#00FFFF", blur_strengths=(9, 21, 41), intensity=0.9):
-    """Neon glow around a 0-255 mask, as an RGB uint8 image (swap channels before cv2.imwrite/imencode)."""
-    if mask is None or mask.size == 0: return np.zeros((100,100,3), dtype=np.uint8)
-    hex_col = glow_color_hex.lstrip('#')
-    color_rgb = np.array([int(hex_col[i:i+2], 16) for i in (0, 2, 4)], dtype=np.float32) / 255.0
-    colored = (mask.astype(np.float32) / 255.0)[..., None] * color_rgb
-    glow = np.zeros_like(colored)
-    for k in blur_strengths:
-        ksize = k if k % 2 == 1 else k + 1
-        glow = cv2.add(glow, cv2.GaussianBlur(colored, (ksize, ksize), sigmaX=0))
-    if np.max(glow) > 0: glow = glow / np.max(glow)
-    final = np.clip(glow * intensity + colored, 0, 1.0)
-    return (final * 255).astype(np.uint8)
+CLEAR = 0.95  # symmetry below this is not reported: nearly symmetric kolams reach 0.9
+LANDS = 0.0125  # a point lands on the pattern if it is this near, as a share of the radius
+AS_GOOD = 0.07  # a higher order wins if it fits at most this much worse than the best
 
 def calculate_symmetry_properties(points):
-    """Calculate symmetry and geometric properties of Kolam
+    """Symmetry of a pattern of points, estimated by turning and reflecting it around its middle.
 
-    symmetry_confidence is the share of the pattern that lands on itself when turned
-    by 360/likely_symmetry_order degrees. Orders 2 to 12 are tried, so a circle gives 12.
+    symmetry_confidence runs from 0 (no better than turning by any other angle) to 1 (the pattern lands on itself),
+    for likely_symmetry_order. Orders 2 to 12 are tried. Dense ink lands on itself at any angle, so that share is
+    subtracted; a circle therefore scores 0 as well. mirror_lines is the number of mirror lines found.
     """
     if points is None or len(points) == 0:
         return {}
-    
-    center = np.mean(points, axis=0)
-    properties = {}
-    
-    # Calculate radial distances
-    centered = points - center
-    distances = np.linalg.norm(centered, axis=1)
-    properties['avg_radius'] = float(np.mean(distances))
-    properties['radius_std'] = float(np.std(distances))
+    centered = points - np.mean(points, axis=0)
+    wide, high = np.ptp(points, axis=0)
+    properties = {"likely_symmetry_order": 1, "symmetry_confidence": 0.0, "mirror_lines": 0,
+                  "aspect_ratio": float(wide / high) if high > 0 else (float("inf") if wide > 0 else 1.0)}
+    radius = np.linalg.norm(centered, axis=1).max()
+    if radius == 0:
+        return properties
+    tolerance = max(LANDS * radius, 1.5)  # 1.5 px covers pixel rounding
+    tree = cKDTree(centered)
+    sample = centered[np.linspace(0, len(points) - 1, min(len(points), 3000)).astype(int)]
 
-    # Compare the pattern with its rotated self; a sample of the points is enough
-    radius = distances.max()
-    scores = {1: 0.0}
-    if radius > 0:
-        tolerance = max(0.015 * radius, 1.5)  # 1.5 px covers pixel rounding
-        tree = cKDTree(centered)
-        sample = centered[np.linspace(0, len(points) - 1, min(len(points), 3000)).astype(int)]
-        for order in range(2, 13):
-            a = 2 * np.pi / order
-            rotated = sample @ np.array([[np.cos(a), np.sin(a)], [-np.sin(a), np.cos(a)]])
-            scores[order] = float(np.mean(tree.query(rotated)[0] <= tolerance))
-
+    def lands(angle, mirror=1, sample=sample):
+        c, s = np.cos(angle), np.sin(angle)
+        return float(np.mean(tree.query((sample * [1, mirror]) @ np.array([[c, s], [-s, c]]))[0] <= tolerance))
+    # Angles that are no 1/2 to 1/12 of a turn show how much lands on itself by chance
+    chance = np.median([lands(np.radians(a)) for a in (13, 23, 41, 67, 77, 101, 131, 157, 163)])
+    if chance > 0.85:  # nearly solid ink
+        return properties
+    beyond = lambda share: max(0.0, (share - chance) / (1 - chance))
+    scores = {order: beyond(lands(2 * np.pi / order)) for order in range(2, 13)}
     # A 6-fold pattern is also 2- and 3-fold: take the highest order that fits about as well as the best
     best = max(scores.values())
-    order = max(n for n, score in scores.items() if score >= best - 0.05)
-    properties['likely_symmetry_order'] = order
-    properties['symmetry_confidence'] = scores[order]
-
-    # Calculate bounding box properties
-    x_range = np.max(points[:, 0]) - np.min(points[:, 0])
-    y_range = np.max(points[:, 1]) - np.min(points[:, 1])
-    properties['aspect_ratio'] = float(x_range / y_range) if y_range > 0 else (float('inf') if x_range > 0 else 1.0)
-    properties['bounding_area'] = float(x_range * y_range)
-    
+    order = max(n for n, score in scores.items() if score >= best - AS_GOOD)
+    if best > 0:
+        properties.update(likely_symmetry_order=order, symmetry_confidence=float(scores[order]))
+    few = sample[::3]
+    if max(beyond(lands(np.radians(a), -1, few)) for a in range(0, 360, 2)) > CLEAR:
+        properties["mirror_lines"] = order if scores[order] > CLEAR else 1
     return properties
 
 def _count_nodes(skel, half_width):
@@ -468,49 +423,27 @@ def _count_nodes(skel, half_width):
     return int(endpoints), branches
 
 def analyze_mask_enhanced(mask):
-    """Enhanced Kolam analysis with educational information"""
+    """Counts in a picture of lines (0/255 mask): (results, skeleton)."""
     results = {}
 
     # Basic connectivity analysis
     components = int(label(mask > 0).max())
-    results["Connected Components"] = components
+    results["Separate Pieces"] = components
 
     # Skeleton analysis for mathematical properties
     skeleton = skeletonize(mask > 0)
     skel = skeleton.astype(np.uint8) * 255
-    results["Skeleton Length (pixels)"] = int(skeleton.sum())
-
     if components:
         thickness = cv2.distanceTransform(np.pad((mask > 0).astype(np.uint8), 1), cv2.DIST_L2, 3)[1:-1, 1:-1]
         endpoints, branches = _count_nodes(skeleton, math.ceil(np.median(thickness[skeleton])))
         t_junctions, crossings = int(np.sum(branches == 3)), int(np.sum(branches >= 4))
-        # Every independent cycle (E - V + C) of a plane drawing encloses exactly one hole
-        cycles = int(label(np.pad(~skeleton, 1, constant_values=True), connectivity=1).max()) - 1
+        loops = int(label(np.pad(~skeleton, 1, constant_values=True), connectivity=1).max()) - 1
 
-        results["Endpoints"] = endpoints
-        results["T-junctions"] = t_junctions
+        results["Loose Ends"] = endpoints
+        results["Side Branches"] = t_junctions
         results["Crossings"] = crossings
-        results["Euler Characteristic"] = components - cycles  # = V - E
-        nodes = endpoints + t_junctions + crossings
-        if nodes:
-            results["Average Degree"] = round((endpoints + int(branches[branches >= 3].sum())) / nodes, 2)
-        results["Number of Cycles"] = cycles
+        results["Enclosed Areas"] = loops
 
-    # Geometric analysis
-    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    if contours:
-        largest_contour = max(contours, key=cv2.contourArea)
-        area = cv2.contourArea(largest_contour)
-        perimeter = cv2.arcLength(largest_contour, True)
-        
-        results["Pattern Area"] = int(area)
-        results["Pattern Perimeter"] = int(perimeter)
-        
-        if perimeter > 0:
-            # Compactness measure (closer to 1 = more circular)
-            compactness = 4 * math.pi * area / (perimeter ** 2)
-            results["Compactness"] = round(compactness, 3)
-    
     return results, skel
 
 def analyze_kolam(kolam):
@@ -520,18 +453,10 @@ def analyze_kolam(kolam):
     """
     mask = points_to_mask(kolam.line_points)
     results, skel = analyze_mask_enhanced(mask)
-    crossings, pieces = kolam.crossings, kolam.pieces
-    results.update({"Dots": len(kolam.dots), "Closed Lines": len(kolam.loops), "Connected Components": pieces,
-                    "Endpoints": 0, "T-junctions": 0, "Crossings": crossings,
-                    # Each crossing has four line ends, so there are twice as many edges as crossings
-                    "Euler Characteristic": -crossings, "Number of Cycles": pieces + crossings})
-    results.pop("Average Degree", None)
-    if crossings:
-        results["Average Degree"] = 4.0
-    order = kolam.rotation_order
-    symmetry = calculate_symmetry_properties(kolam.line_points)
-    symmetry.update(likely_symmetry_order=order, symmetry_confidence=1.0 if order > 1 else 0.0,
-                    mirror_lines=kolam.mirror_lines)
+    results.update({"Dots": len(kolam.dots), "Closed Lines": len(kolam.loops), "Separate Pieces": kolam.pieces, "Loose Ends": 0,
+                    "Side Branches": 0, "Crossings": kolam.crossings, "Enclosed Areas": kolam.pieces + kolam.crossings})
+    symmetry = {**calculate_symmetry_properties(kolam.line_points), "likely_symmetry_order": kolam.rotation_order,
+                "symmetry_confidence": 1.0 if kolam.rotation_order > 1 else 0.0, "mirror_lines": kolam.mirror_lines}
     return mask, results, skel, symmetry
 
 def _find_dots(mask):
@@ -576,79 +501,147 @@ def _fit_grid(dots):
             best = found
     return best
 
+# The limits of the reading, all chosen by trying: docs/method.md, part 5, shows what happens when they move
 MAX_DOTS_ACROSS = 25
+IN_ROWS = 0.6  # share of the dots that must stand in straight rows
+CLEAR_FIT = 0.35  # a node that fits its sign worse than this is marked as unsure
+CLEAR_LEAD = 0.3  # and so is one whose second-best sign comes closer than this
+SAME_AFTER_TURN = 0.9  # share of the clear nodes that must agree before symmetry helps at the unclear ones
+OUTSIDE_INK, OUTSIDE_SHARE = 0.4, 0.7  # how often there must be ink where the line turns around the edge
+MOST_UNSURE = 0.25  # with more unsure nodes than this, no kolam is returned
+UNIT = 24  # pixels per grid unit in the straightened picture, which has a margin of one unit
+
 
 def read_kolam(data):
-    """Rebuild the sikku kolam in an image (bytes): (Kolam, nodes it is not sure of), or None if there is none.
+    """Rebuild the sikku kolam in an image (bytes): (Kolam, nodes it is not sure of), or the reason why it cannot.
 
     Needs a straight grid of dots with closed lines around them. Takes any two colors, some tilt and some shadow.
     """
     img = _decode_bgr(data)
     if img is None:
-        return None
+        return "The picture could not be opened."
+    found = _read_kolam(img)
+    second = _read_kolam(img, faint=True) if isinstance(found, str) else found
+    return found if isinstance(second, str) else second
+
+
+def _paper(img):
+    """The floor without the drawing. Ink is whatever differs from it, so any two colors and uneven light will do."""
+    return cv2.medianBlur(img, min(255, max(img.shape[:2]) // 6 | 1))
+
+
+def _find_ink(img, faint):
+    if faint:  # grain is as often darker as lighter than the floor: blurred before its sign is dropped, it vanishes
+        ink = np.abs(cv2.GaussianBlur((img.astype(np.float32) - _paper(img)).mean(axis=2), (0, 0), 2.5))
+        return (ink * 255 / max(ink.max(), 1)).astype(np.uint8)
+    return cv2.GaussianBlur(cv2.absdiff(img, _paper(img)).max(axis=2), (0, 0), 1)
+
+
+def _straighten(dots, grid):
+    """The 3 x 3 matrix that takes dots in the picture to their places in the view from straight above, or None."""
+    return cv2.findHomography(dots, (grid + 1).astype(np.float32) * UNIT, cv2.RANSAC, UNIT / 2)[0]
+
+
+T = np.linspace(-0.15, 0.15, 7)
+
+def _ink_at(flat, node, dx, dy):
+    x = np.clip(np.round((node[0] + 1 + dx) * UNIT), 0, flat.shape[1] - 1).astype(int)
+    y = np.clip(np.round((node[1] + 1 + dy) * UNIT), 0, flat.shape[0] - 1).astype(int)
+    return flat[y, x]
+
+def _strand(flat, node, side, upright, gaps=np.linspace(0.14, 0.5, 10)):
+    away, along = np.meshgrid(side * gaps, T, indexing="ij")
+    return _ink_at(flat, node, *((away, along) if upright else (along, away))).mean(axis=1).max()
+
+def _judge_node(flat, node):
+    """(the sign that fits the ink at a node best, is it clear): a cross, or a strand on both sides of a wall."""
+    far = np.array([-0.35, -0.3, 0.3, 0.35])
+    # Ink where the strands run, less ink where that sign leaves the paper empty
+    middle = _ink_at(flat, node, 0 * T, 0 * T).mean()
+    beside = max(_ink_at(flat, node, far, 0 * far).mean(), _ink_at(flat, node, 0 * far, far).mean())
+    fit = {CROSS: np.r_[_ink_at(flat, node, 1.4 * T, 1.4 * T), _ink_at(flat, node, 1.4 * T, -1.4 * T)].mean() - beside,
+           UPRIGHT: min(_strand(flat, node, 1, True), _strand(flat, node, -1, True)) - middle,
+           FLAT: min(_strand(flat, node, 1, False), _strand(flat, node, -1, False)) - middle}
+    second, first = sorted(fit, key=fit.get)[1:]
+    return first, fit[first] >= CLEAR_FIT and fit[first] - fit[second] >= CLEAR_LEAD
+
+
+def _ask_symmetry(nodes, unsure, size):
+    """Where it is unclear, the same place after each turn may be clear. Only if the clear places show that symmetry.
+
+    These nodes stay marked as unsure, for the maker may have broken the symmetry on purpose.
+    """
+    for quarter in (True, False):
+        turned = {((2 * size - y, x) if quarter else (2 * size - x, 2 * size - y)):
+                  {UPRIGHT: FLAT, FLAT: UPRIGHT}.get(wall, wall) if quarter else wall
+                  for (x, y), wall in nodes.items() if (x, y) not in unsure}
+        both = [turned[node] == wall for node, wall in nodes.items() if node in turned and node not in unsure]
+        if len(both) >= 4 and np.mean(both) >= SAME_AFTER_TURN:
+            nodes.update({node: turned[node] for node in unsure if node in turned})
+            break
+
+
+def _read_kolam(img, faint=False):
     scale = 1400 / max(img.shape[:2])
     if scale < 1:
         img = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
     elif scale > 2:  # thin lines in small pictures
         img = cv2.resize(img, None, fx=min(scale / 2, 4), fy=min(scale / 2, 4), interpolation=cv2.INTER_CUBIC)
-    # Ink is whatever differs from the paper around it, so any two colors and uneven light will do
-    paper = cv2.medianBlur(img, min(255, max(img.shape[:2]) // 6 | 1))
-    ink = cv2.GaussianBlur(cv2.absdiff(img, paper).max(axis=2), (0, 0), 1)
+    ink = _find_ink(img, faint)
     level, mask = cv2.threshold(ink, 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU)
     dots = _find_dots(mask)
     if not 5 <= len(dots) <= 3000:
-        return None
+        return f"I need at least 5 separate round dots, and found {len(dots)}."
     found = _fit_grid(dots)
-    if len(found) < max(5, 0.6 * len(dots)):
-        return None
+    if len(found) < max(5, IN_ROWS * len(dots)):
+        return f"I found {len(dots)} dots, but only {len(found)} of them stand in straight rows and columns."
 
     # Columns and rows become the odd coordinates of a Kolam, with the shorter side in the middle
     cells = np.array(list(found))
     cells -= cells.min(axis=0)
     size = int(cells.max()) + 1
     if size > MAX_DOTS_ACROSS or cells.max(axis=0).min() == 0:
-        return None
+        return f"The dots must fill 2 to {MAX_DOTS_ACROSS} rows and columns."
     grid = 2 * (cells + (size - 1 - cells.max(axis=0)) // 2) + 1
-    unit = 24  # pixels per grid unit in the straightened picture, which has a margin of one unit
-    to_grid, _ = cv2.findHomography(dots[list(found.values())], (grid + 1).astype(np.float32) * unit, cv2.RANSAC, unit / 2)
+    to_grid = _straighten(dots[list(found.values())], grid)
     if to_grid is None:
-        return None
-    flat = cv2.warpPerspective(ink, to_grid, ((2 * size + 2) * unit,) * 2).astype(np.float32)
+        return "The dots do not fit a flat grid. Take the picture from straight above."
+    flat = cv2.warpPerspective(ink, to_grid, ((2 * size + 2) * UNIT,) * 2).astype(np.float32)
     flat = np.minimum(flat / max(2 * level, 1), 1)
     dots = frozenset((int(x), int(y)) for x, y in grid)
 
-    # Look at each node for a cross, or for a strand on both sides of an upright or a lying wall
-    t = np.linspace(-0.15, 0.15, 7)
-    gaps = np.linspace(0.14, 0.5, 10)
-    far = np.array([-0.35, -0.3, 0.3, 0.35])
-    def ink_at(node, dx, dy):
-        x = np.clip(np.round((node[0] + 1 + dx) * unit), 0, flat.shape[1] - 1).astype(int)
-        y = np.clip(np.round((node[1] + 1 + dy) * unit), 0, flat.shape[0] - 1).astype(int)
-        return flat[y, x]
-    def strand(node, side, upright, gaps=gaps):
-        away, along = np.meshgrid(side * gaps, t, indexing="ij")
-        return ink_at(node, *((away, along) if upright else (along, away))).mean(axis=1).max()
     nodes, unsure = {}, []
     for x, y in dots:
         for node, other in (((x + 1, y), (x + 2, y)), ((x, y + 1), (x, y + 2))):
-            if other not in dots:
-                continue
-            # Ink where the strands run, less ink where that setting leaves the paper empty
-            middle = ink_at(node, 0 * t, 0 * t).mean()
-            beside = max(ink_at(node, far, 0 * far).mean(), ink_at(node, 0 * far, far).mean())
-            fit = {CROSS: np.r_[ink_at(node, 1.4 * t, 1.4 * t), ink_at(node, 1.4 * t, -1.4 * t)].mean() - beside,
-                   UPRIGHT: min(strand(node, 1, True), strand(node, -1, True)) - middle,
-                   FLAT: min(strand(node, 1, False), strand(node, -1, False)) - middle}
-            second, first = sorted(fit, key=fit.get)[1:]
-            nodes[node] = first
-            if fit[first] < 0.35 or fit[first] - fit[second] < 0.3:
-                unsure.append(node)
+            if other in dots:
+                nodes[node], clear = _judge_node(flat, node)
+                if not clear:
+                    unsure.append(node)
+    _ask_symmetry(nodes, unsure, size)
     # The line must also turn around the outside of the grid; flowers drawn over dots do not
-    outside = [strand((x + dx, y + dy), 1, dx != 0, np.linspace(-0.5, 0.5, 21))
+    outside = [_strand(flat, (x + dx, y + dy), 1, dx != 0, np.linspace(-0.5, 0.5, 21))
                for x, y in dots for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)) if (x + 2 * dx, y + 2 * dy) not in dots]
-    if len(unsure) > 0.25 * len(nodes) or np.mean(np.array(outside) > 0.4) < 0.7:
-        return None
+    if np.mean(np.array(outside) > OUTSIDE_INK) < OUTSIDE_SHARE:
+        return f"I found a grid of {len(dots)} dots, but no line that turns around the outside of it."
+    if len(unsure) > MOST_UNSURE * len(nodes):
+        return f"I found a grid of {len(dots)} dots, but the line is unclear at {len(unsure)} of {len(nodes)} places between them."
     return Kolam(size, dots, nodes), unsure
+
+def name_in_image(data):
+    """The name held by the kolam in a picture, also when the picture is a mirror image, or None."""
+    def look(picture):
+        found = read_kolam(picture)
+        return not isinstance(found, str) and (read_name(found[0]) or read_name(found[0].mirrored)) or None
+    name = look(data)
+    if not name and is_safe_image(data):
+        # Perhaps a card: look at the part with the kolam, without the text and the QR code
+        image = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+        if image is not None and abs(image.shape[0] / image.shape[1] - 1920 / 1080) < 0.01:  # a tall card has space above and below
+            image = image[len(image) * 285 // 1920:len(image) * 1635 // 1920]
+        if image is not None and abs(image.shape[0] / image.shape[1] - 1.25) < 0.01:
+            height = image.shape[0]
+            name = look(cv2.imencode(".png", image[height * 150 // 1350:height * 1010 // 1350])[1].tobytes())
+    return name
 
 SOUND_RATE = 22050
 MAX_SOUND = 40  # seconds
@@ -679,93 +672,27 @@ def kolam_sound(kolam):
             drum if wall == CROSS else tap if wall is None else 0)
     return (sound / np.abs(sound).max() * 0.9).astype(np.float32)
 
-def generate_educational_analysis(points, mask_results, symmetry_props):
-    """Generate educational analysis of the Kolam pattern"""
-    
-    analysis = {
-        "overview": "",
-        "mathematical_concepts": [],
-        "cultural_significance": "",
-        "geometric_properties": [],
-        "complexity_metrics": []
-    }
-    
-    # Overview
-    components = mask_results.get("Connected Components", 0)
-    if components == 0:
-        analysis["overview"] = "No pattern was found to analyze."
-    elif components == 1:
-        analysis["overview"] = "This Kolam consists of a single connected pattern, often read as a symbol of unity and continuity."
-    elif components > 1:
-        analysis["overview"] = f"This Kolam has {components} separate components, which may represent different elements or phases in life's journey."
-    
-    # Mathematical concepts
-    analysis["mathematical_concepts"].append("**Topology**: The study of spatial properties preserved under continuous deformations.")
-    
-    endpoints = mask_results.get("Endpoints", 0)
-    crossings = mask_results.get("Crossings", 0)
-    
-    if endpoints > 0:
-        analysis["mathematical_concepts"].append(f"**Graph Theory**: This pattern has {endpoints} endpoints, indicating open paths in the design.")
-    
-    if crossings > 0:
-        analysis["mathematical_concepts"].append(f"**Network Analysis**: The pattern contains {crossings} crossing points, showing intersection complexity.")
-    
-    euler_char = mask_results.get("Euler Characteristic")
-    if euler_char is not None:
-        analysis["mathematical_concepts"].append(f"**Euler Characteristic**: V - E = {euler_char}. For a line drawing this equals the number of separate pieces minus the number of independent closed loops.")
-    
-    # Symmetry analysis
-    if symmetry_props and 'likely_symmetry_order' in symmetry_props:
-        order = symmetry_props['likely_symmetry_order']
-        confidence = symmetry_props['symmetry_confidence']
-        if confidence > 0.7:
-            analysis["mathematical_concepts"].append(f"**Rotational Symmetry**: Pattern shows {order}-fold rotational symmetry (confidence: {confidence:.2f}).")
-    
-    # Geometric properties
-    compactness = mask_results.get("Compactness")
-    if compactness is not None:
-        if compactness > 0.8:
-            analysis["geometric_properties"].append("**Shape**: High compactness indicates a nearly circular overall form.")
-        elif compactness > 0.5:
-            analysis["geometric_properties"].append("**Shape**: Moderate compactness indicates a balanced, organic form.")
-        else:
-            analysis["geometric_properties"].append("**Shape**: Low compactness indicates an elongated or complex boundary.")
-    
-    aspect_ratio = symmetry_props.get("aspect_ratio", 1) if symmetry_props else 1
-    if aspect_ratio > 1.5:
-        analysis["geometric_properties"].append("**Proportion**: The pattern is horizontally elongated.")
-    elif aspect_ratio < 0.67:
-        analysis["geometric_properties"].append("**Proportion**: The pattern is vertically elongated.")
+def explain(results, symmetry, counted):
+    """The analysis in plain sentences. counted: from a kolam's structure, and not estimated from a picture."""
+    many = lambda n, one, more=None: f"{n} {one if n == 1 else more or one + 's'}"
+    if not results.get("Separate Pieces"):
+        return ["There is no line to look at."]
+    said = []
+    if counted:
+        lines, dots = results["Closed Lines"], results["Dots"]
+        said.append(f"**{many(lines, 'line')} around {many(dots, 'dot')}.** " + (
+            "You could draw all of it without lifting your hand." if lines == 1 else "Each line closes on itself."))
     else:
-        analysis["geometric_properties"].append("**Proportion**: The pattern has balanced proportions.")
-    
-    # Cultural significance
-    analysis["cultural_significance"] = """
-    **Cultural Context**: Kolam is a traditional South Indian art form, primarily practiced in Tamil Nadu. 
-    These geometric patterns are drawn daily at dawn using rice flour, serving both aesthetic and spiritual purposes.
-    
-    **Symbolism**: Kolam patterns often represent:
-    - The infinite nature of existence (continuous loops)
-    - Protection and welcome (drawn at thresholds)
-    - Mathematical precision and cosmic order
-    - Prosperity and abundance (rice flour feeds ants and birds)
-    """
-    
-    # Complexity metrics
-    skeleton_length = mask_results.get("Skeleton Length (pixels)", 0)
-    if skeleton_length > 5000:
-        analysis["complexity_metrics"].append("**High Complexity**: Extensive pattern with rich detail.")
-    elif skeleton_length > 2000:
-        analysis["complexity_metrics"].append("**Moderate Complexity**: Well-developed pattern with good detail.")
-    else:
-        analysis["complexity_metrics"].append("**Low Complexity**: Clean, minimalist pattern.")
-    
-    avg_degree = mask_results.get("Average Degree")
-    if avg_degree is not None:
-        if avg_degree > 3:
-            analysis["complexity_metrics"].append(f"**High Connectivity**: On average {avg_degree} lines meet at each endpoint or junction.")
-        else:
-            analysis["complexity_metrics"].append(f"**Moderate Connectivity**: On average {avg_degree} lines meet at each endpoint or junction.")
-    
-    return analysis
+        said.append(f"**{many(results['Separate Pieces'], 'separate piece')}.** Parts that touch each other count as one piece.")
+        if ends := results.get("Loose Ends"):
+            said.append(f"**{many(ends, 'loose end')}.** In a sikku kolam every line closes, so there would be none.")
+    if crossings := results.get("Crossings"):
+        said.append(f"**{many(crossings, 'crossing')}**, where the line passes over itself" + (" or another line." if not counted or results["Closed Lines"] > 1 else "."))
+    order, mirrors = symmetry.get("likely_symmetry_order", 1), symmetry.get("mirror_lines", 0)
+    if symmetry.get("symmetry_confidence", 0) > CLEAR:
+        said.append(f"**Turn symmetry.** It looks the same {order} times in one full turn.")
+    if mirrors:
+        said.append(f"**Mirror symmetry.** {'One half is' if mirrors == 1 else 'Along ' + str(mirrors) + ' lines, one half is'} the mirror image of the other.")
+    if not mirrors and symmetry.get("symmetry_confidence", 0) <= CLEAR:
+        said.append("**No clear symmetry.** Turned or mirrored, it does not land on itself.")
+    return said

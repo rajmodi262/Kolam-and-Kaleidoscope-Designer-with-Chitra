@@ -1,4 +1,5 @@
 """Chitra: voice in, voice out, command handling and conversational drawing."""
+import os
 import re
 import threading
 from io import BytesIO
@@ -10,8 +11,11 @@ import streamlit as st
 from gtts import gTTS
 from skimage.morphology import skeletonize
 
-from sikku import name_size
+from sikku import SYMMETRIES, is_allowed_name, name_size
 
+# Set KOLAM_VOICE=off on the server to send nothing to Google: Chitra then only reads and writes
+VOICE = os.environ.get("KOLAM_VOICE", "on").lower() != "off"
+FLOOR, FLOUR = "#6E3B26", "#FFF8EC"  # red earth and rice flour, the colors every kolam starts with
 SPEECH_TIMEOUT = 12  # seconds the page may wait for Google's text-to-speech
 
 def speak_text(text):
@@ -51,7 +55,7 @@ def play_pending_audio():
     # Markdown marks and emoji would be read out or rejected
     spoken = re.sub('[*_#`~>|•‍️←-⯿\U0001F000-\U0001FFFF]', ' ', text)
     # The kolam's own sound is starting: do not talk over it
-    if not st.session_state.get('voice_feedback', True) or not spoken.strip() or st.session_state.get('trigger_sound'):
+    if not VOICE or not st.session_state.get('voice_feedback', True) or not spoken.strip() or st.session_state.get('trigger_sound'):
         return
     try:
         st.audio(_synthesize(spoken), format="audio/mp3", autoplay=True)
@@ -114,23 +118,55 @@ DRAWING_HELP = f"""I'm drawing for you. Here's what you can say:
 
 Commands such as 'analyze', 'generate now', 'bigger' and 'blue background' work here too."""
 
-HELP = f"""Hello! I'm Chitra, and here's what I can help you with:
+HELP = f"""I'm Chitra, the helper in this app. I follow a fixed list of commands, in English only; I am not an AI. Here is the list.
 
-**Discover**: Say 'about kolam' for its story, or 'teach me' to draw your first one.
-**Navigation**: Say 'predefined', 'upload', 'draw', 'kaleidoscope', 'conversational drawing', 'generative design', or 'name kolam'.
+**Discover**: Say 'about kolam' for its story, or 'teach me' to draw your first one. You can also ask 'what is a kolam', 'who made this', or 'are you an AI'.
+**Pages**: Say 'samples', 'upload', 'draw', 'kaleidoscope', 'conversational drawing', 'generative design', or 'name kolam'.
 **Names**: Say 'my name is Raj' to turn your name into a kolam.
-**Sound**: Say 'play the kolam' to hear a traditional or name kolam as music.
-**Patterns**: Say 'simple', 'lotus', or 'star'.
-**Size**: Say 'bigger', 'smaller', 'large', 'tiny', 'normal size', or 'scale 2'.
-**Rotation**: Say 'turn right', 'turn left', 'flip', 'upside down', or 'rotate 45'.
-**Background**: Say a color and 'background', like 'red background'. I know {', '.join(COLORS)}.
-**Dots**: Say 'small dots', 'medium dots', 'big dots', 'huge dots', or 'dot size 12'.
-**Mirror**: Say 'mirror horizontal', 'mirror vertical', or 'no mirror'.
-**Grid**: Say 'show grid' or 'hide grid'.
-**New designs**: Say 'set symmetry to 8', 'increase complexity', 'decrease complexity', 'traditional style', 'spiky style', 'loopy style', 'floral style', then 'generate now'. For the traditional style, also say '7 dots across', 'diamond layout' or 'square layout'.
+**New kolams**: Say 'draw a kolam', or 'generate now'. Then try 'change it a little', 'more crossings', 'fewer crossings', '7 dots across', 'diamond layout', 'square layout', 'mirror symmetry', 'half turn symmetry', or 'quarter turn symmetry'.
+**Sound**: Say 'play the kolam' to hear a dot kolam as music.
+**Samples**: Say 'simple', 'lotus', or 'star'.
+**Look**: Say 'bigger', 'smaller', 'normal size', 'scale 2', 'turn right', 'turn left', 'upside down', or 'rotate 45'. Say a color and 'background', like 'red background'. I know {', '.join(COLORS)}.
+**Dots, mirror, grid**: Say 'small dots', 'big dots', 'dot size 12', 'mirror horizontal', 'mirror vertical', 'no mirror', 'show grid', or 'hide grid'.
 **Actions**: Say 'analyze', 'save', 'clear', 'undo', or 'reset'.
 
-To have me draw shapes for you, say 'conversational drawing', then 'help' to hear the drawing commands. What would you like to create?"""
+To have me draw shapes for you, say 'conversational drawing', then 'help' to hear the drawing commands."""
+
+# (words to look for, reply). Looked at after "my name is ..." and before every command.
+ANSWERS = [
+    (r"what(?:'s| is| are) (?:a )?kolams?|meaning of kolam|kolam (?:kya hai|enna|endral enna)",
+     "A kolam is a drawing in rice flour on the floor at the door, made above all in Tamil Nadu. In a sikku kolam, one line loops around a grid of dots and comes back to its start. Say 'about kolam' for the story, or 'teach me' to draw one."),
+    (r"what(?:'s| is) your name|who are you", "I'm Chitra, the helper in this app. Chitra means picture. Say 'help' to hear what I can do."),
+    (r"(?:are|r) you (?:an? )?(?:ai|robot|bot|human|real|person|chat ?gpt)|is this (?:an? )?ai", "No, I'm not an AI and not a person. I look for known words in what you say and follow a fixed list of commands. The kolams are made with rules too, not with AI."),
+    (r"(?:which|what|who) .*artists?|artists? .*(?:made|drew|draw|checked)|who (?:drew|draws) (?:this|these|it|them)", "No artist drew these kolams. The app makes them with rules, and no kolam artist has reviewed it yet. The rules come from the tradition of Tamil Nadu. The story on Discover names the people whose words we read."),
+    (r"who (?:made|built|created|designed|is behind) (?:this|you|it)", "Team BrainChain, students of MIT World Peace University, made this prototype for Smart India Hackathon 2025. It is not an official government site."),
+    (r"(?:cost|price|free|pay|money|sell|selling|buy)", "This prototype is free to use and sells nothing. You may keep and print what you make here. If you sell it, please say that the art form comes from the kolam artists of Tamil Nadu."),
+    (r"(?:difference|vs|versus|or) (?:\w+ )*(?:rangoli|kolam)|rangoli", "Rangoli and kolam are both floor arts. Rangoli, in western and northern India, is mostly areas filled with colored powder. A kolam is mostly lines of rice flour, often around a grid of dots, in Tamil Nadu and its neighbors."),
+    (r"why .*(?:every ?day|daily|each (?:day|morning)|every morning|erased?|wash(?:ed)? away|disappears?|tomorrow|again)", "By evening, feet, wind and hungry ants have taken it, so there is a new one every morning. It is made to be given away, not kept. Many believe it welcomes good fortune into the home."),
+    (r"why .*(?:ants?|rice|flour)", "Rice flour is food. Ants, birds and insects eat it, so the day begins with a gift."),
+    (r"(?:who|can (?:men|boys|anyone|i)) .*(?:draws?|make|do) (?:a )?kolams?|is (?:it|kolam) only for (?:women|girls|hindus)", "Kolam has mostly been kept alive by women, who teach it to their daughters. Men draw it too, and so do some Jain and Christian families. Anyone may learn it. Say 'teach me' to start."),
+    (r"peacock|elephant|parrot|fish", "I can't draw animals. Kolam artists do, by hand, and you can upload a picture of one. I can make kolams around dots: say 'draw a kolam'."),
+    (r"(?:hello|hi|hey|good (?:morning|evening|afternoon)|namaste|namaskar|vanakkam|namaskaram)(?: chitra)?", "Vanakkam, and welcome! Say 'about kolam', 'draw a kolam', or 'my name is' with your name."),
+    (r"how are you(?: doing)?(?: today)?", "Ready to draw, thank you! Say 'draw a kolam', or 'teach me'."),
+    (r"thank(?:s| you).*", "You're welcome. Come back tomorrow: a kolam is new every morning."),
+]
+WHOLE = {"hello", "how are", "thank"}  # these only count as the whole message: "hi, show the grid" is a command
+GREETINGS = ("வணக்கம்", "नमस्ते", "नमस्कार")
+FALLBACKS = ["Try 'draw a kolam', or 'help' for everything I know.", "Try 'about kolam', or 'my name is' with your name.",
+             "Try 'teach me', or 'lotus' to open a sample.", "I only know a list of commands. Say 'help' to hear it."]
+ENGLISH_ONLY = "I understand commands in English only. In Tamil and Hindi I know a greeting and the question 'what is a kolam'. On Discover, the last tab tells the story in both languages."
+KOLAM_QUESTIONS = ("கோலம் என்றால் என்ன", "कोलम क्या है")
+
+def answer(text):
+    """The reply to a question about kolam or about Chitra, or None."""
+    if text in KOLAM_QUESTIONS:
+        return ANSWERS[0][1]
+    if any(text.startswith(g) for g in GREETINGS):
+        return "Vanakkam, and welcome! I understand commands in English. Say 'about kolam', 'draw a kolam', or 'my name is' with your name."
+    for pattern, reply in ANSWERS:
+        whole = any(word in pattern[:12] for word in WHOLE)
+        if re.fullmatch(rf"(?:{pattern})[ .!?]*", text) if whole else has(text, pattern):
+            return reply
 
 def has(text, pattern):
     """Whole-word search, so 'star' does not match 'start'."""
@@ -220,16 +256,22 @@ def _run_command(prompt):
                           prompt, re.IGNORECASE | re.DOTALL):
         name = re.sub(r"\s+as an? kolam$", "", named.group(1).strip(" .!?\"'\n"), flags=re.IGNORECASE)
         if not name_size(name):
-            return "I can't fit that name into a kolam. Please try a shorter one, without emoji."
+            return "I can't fit that name into a kolam. Please try a shorter one."
+        if not is_allowed_name(name):
+            return "I won't put that on a card. Please use a person's name."
         state.current_mode, state.kolam_name = "Name Kolam", name
         return f"Here is {name} as a kolam, in one unbroken line. Say 'play the kolam' to hear it."
+    if reply := answer(text):
+        return reply
+    if has(text, "don't|do not|never") and not has(text, r"grid|mirror\w*"):
+        return "Okay, I won't. Nothing was changed."
     if has(text, "name"):
         state.current_mode = "Name Kolam"
         return "Let's turn a name into a kolam. Say 'my name is', followed by the name, or type it on the page."
 
     if has(text, "(?:about|story of|history of) (?:the )?kolams?"):
         state.current_mode = "Discover Kolam"
-        return "A kolam is a drawing in rice flour, made at the doorstep by women across South India, who learn it from their elders. It welcomes good fortune, and it feeds ants and birds. By evening it is gone, and the next day they draw a new one."
+        return "A kolam is a drawing in rice flour, made at the door, mostly by women in Tamil Nadu, who learn it from their elders. Many believe that it brings good fortune. Ants and birds eat the flour. By evening the kolam is gone, and the next day there is a new one."
     if has(text, "teach me|first kolam|learn to draw|how to draw"):
         state.current_mode = "Draw Your First Kolam"
         return "Let's draw your first kolam. Place a grid of dots, then loop one line around them until it ends where it began. The page shows you the line, and you can trace it with a finger or a mouse."
@@ -239,7 +281,7 @@ def _run_command(prompt):
             state.get("uploaded_kolam") if state.current_mode == "Upload Image" else \
             state.current_mode == "Generative Design" and state.generated_kolam
         if not ready:
-            return "I can play traditional kolams, name kolams and dot kolams recreated from a picture. Say 'my name is' with a name, or 'traditional style' and then 'generate now'. Then ask me again."
+            return "I can play new dot kolams, name kolams and dot kolams recreated from a picture. Say 'my name is' with a name, or 'draw a kolam'. Then ask me again."
         state.trigger_sound = True
         return "Listen to your kolam."
 
@@ -259,8 +301,8 @@ def _run_command(prompt):
         return f"Your drawing has {count} shape{'s' if count > 1 else ''}. {shapes}"
 
     if has(text, "layout") and (layout := re.search(r"\b(diamond|square)\b", text)):
-        state.gen_style, state.gen_layout = "traditional", layout.group(1)
-        return f"Okay, I'll lay the dots out in a {state.gen_layout} for the next traditional kolam. Say 'generate now' to see it."
+        state.gen_layout = layout.group(1)
+        return f"Okay, I'll lay the dots out in a {state.gen_layout} for the next kolam. Say 'generate now' to see it."
 
     # A shape to draw, as opposed to 'star kolam' or 'grid line'
     if has(text, SHAPES) and not has(text, "kolam|pattern|grid"):
@@ -272,7 +314,7 @@ def _run_command(prompt):
         if drawing:
             return "I can't change a shape once it is drawn. Say 'undo' to remove the last one, then draw it again."
         if asked_to_draw:
-            return "I can draw that for you in conversational drawing mode. Say 'conversational drawing' first."
+            return "I can draw that for you on the conversational drawing page. Say 'conversational drawing' first."
 
     if has(text, "help|commands|what can (?:you|i) (?:do|say)"):
         return DRAWING_HELP if drawing else HELP
@@ -281,10 +323,10 @@ def _run_command(prompt):
     if has(text, "grid"):
         state.show_grid = not has(text, OFF_WORDS)
         if state.show_grid:
-            return "Perfect! I've made the grid visible to help you see the pattern structure."
-        return "Done! I've hidden the grid so you can see your pattern clearly."
+            return "The grid is on."
+        return "The grid is off."
 
-    if has(text, r"mirror\w*"):
+    if has(text, r"mirror\w*") and not has(text, "symmetry|symmetric(?:al)?"):
         on = not has(text, OFF_WORDS)
         both = has(text, "both")
         horizontal = both or has(text, "horizontal(?:ly)?")
@@ -307,13 +349,12 @@ def _run_command(prompt):
         if abs(paper - line) < 0.3 and state.dot_color_style == "Solid Color":
             line = "black" if paper > 0.5 else "white"
             state.solid_dot_color = COLORS[line]
-            return f"Beautiful! I've changed the background to {color}, and the kolam to {line} so that it stands out."
-        return f"Beautiful! I've changed the background to {color}."
+            return f"I've changed the background to {color}, and the kolam to {line} so that it stands out."
+        return f"I've changed the background to {color}."
 
     if has(text, "dots?") and has(text, r"across|wide|\d+ by \d+") and value is not None:
-        state.gen_style = "traditional"
         state.gen_dots = int(clamp(value, 3, 11)) | 1 # odd sizes give one unbroken line
-        return f"The next traditional kolam will be {state.gen_dots} dots across. I can use odd numbers from 3 to 11. Say 'generate now' to see it."
+        return f"The next kolam will be {state.gen_dots} dots across. I can use odd numbers from 3 to 11. Say 'generate now' to see it."
 
     if has(text, "dots?"):
         if value is not None: size = value
@@ -327,33 +368,32 @@ def _run_command(prompt):
         state.dot_size = int(clamp(size, 1, 50))
         return f"Done! The dot size is now {state.dot_size}, on a scale of 1 to 50."
 
-    # ---- Generative design ----
-    if has(text, "symmetry|fold"):
-        if value is None:
-            return f"Generative symmetry is {state.gen_symmetry}-fold. To change it, say 'set symmetry to 8'."
-        state.gen_symmetry = int(clamp(value, 2, 16))
-        return f"Generative symmetry set to {state.gen_symmetry}-fold. I can use 2 to 16." + (
-            " This applies to the loopy, spiky and floral styles." if state.gen_style == "traditional" else "")
+    # ---- New kolams ----
+    if has(text, "symmetry|symmetric(?:al)?"):
+        chosen = "mirror" if has(text, "mirror") else "half turn" if has(text, "half|2|two") else "quarter turns" if has(text, "quarter|4|four") else None
+        if not chosen:
+            return f"New kolams have {state.gen_symmetry} symmetry. On a square grid of dots a kolam can also have the others: say 'mirror symmetry', 'half turn symmetry', or 'quarter turn symmetry'."
+        state.gen_symmetry = chosen
+        return f"Okay, the next kolam will have {chosen} symmetry. Say 'generate now' to see it."
 
-    if has(text, "complexity|complex"):
+    if has(text, "crossings?|complexity|complex"):
         if value is not None: level = value
-        elif has(text, "increase|more|higher"): level = state.gen_complexity + 1
-        elif has(text, "decrease|less|lower|reduce"): level = state.gen_complexity - 1
+        elif has(text, "increase|more|higher"): level = state.gen_complexity + 2
+        elif has(text, "decrease|less|fewer|lower|reduce"): level = state.gen_complexity - 2
         else: level = state.gen_complexity
         state.gen_complexity = int(clamp(level, 1, 10))
-        return f"Generative complexity is now {state.gen_complexity}, on a scale of 1 to 10."
+        return f"The next kolam gets {state.gen_complexity} for crossings, where 1 is few and 10 is many. Say 'generate now' to see it."
 
-    if style := re.search(r"\b(traditional|loopy|spiky|floral)\b", text):
-        state.gen_style = style.group(1)
-    if style and not has(text, "(?:re)?generate"):
-        return f"Okay, I'll use a {state.gen_style} style for the next generation."
-    if has(text, "style"):
-        return f"The style is {state.gen_style}. I can use a traditional, loopy, spiky or floral style."
+    if has(text, "change (?:it|this|the kolam) a (?:little|bit)|small change|vary"):
+        if state.current_mode != "Generative Design" or not state.generated_kolam:
+            return "Say 'draw a kolam' first. Then I can change it a little."
+        state.trigger_change = True
+        return "Same dots, one small change."
 
-    if has(text, "(?:re)?generate"):
+    if has(text, "(?:re)?generate") or has(text, "(?:draw|make|create|show)(?: me)?(?: a| an| another)?(?: new| dot| sikku| traditional)* kolam"):
         state.current_mode = "Generative Design" # only that page generates
         state.trigger_generation = True
-        return "On it! I'm creating a new design with your settings."
+        return "Here is a new kolam, with your settings."
 
     if has(text, r"analy[sz]e|analy[sz]ing|analysis"):
         if state.current_mode == "Generative Design" and state.generated_points is None:
@@ -366,28 +406,28 @@ def _run_command(prompt):
             return "Your canvas is empty, so there is nothing to analyze yet. Try 'draw a circle' first."
         state.trigger_analysis = True
         if state.current_mode in ("Upload Image", "Draw Freehand", "Kaleidoscope Draw"):
-            return "Let me analyze your pattern. If you haven't added one yet, please do that first and ask me again. In kaleidoscope mode, that is the 'Use as Kolam' button."
-        return "Certainly! Let me analyze your Kolam pattern for you."
+            return "Let me look at your pattern. If you haven't added one yet, please do that first and ask me again. On the kaleidoscope page, press 'Use this drawing'."
+        return "Here is what I can count and measure."
 
     # ---- Modes ----
     if has(text, "kaleidoscope"):
         state.current_mode = "Kaleidoscope Draw"
-        return "Wonderful! Kaleidoscope mode is now active. You can create symmetrical patterns that mirror beautifully."
+        return "This is the kaleidoscope. Every stroke is repeated around the middle."
     if has(text, "upload"):
         state.current_mode = "Upload Image"
-        return "Great choice! I've switched to upload mode. Please upload an image file and I'll help you work with it."
-    if has(text, "pre ?defined"):
+        return "This is the upload page. Choose a picture of a dot kolam, and I'll try to draw it again from its design."
+    if has(text, "pre ?defined|samples?"):
         state.current_mode = "Predefined Kolam"
-        return "Perfect! I've switched to predefined Kolam mode. Say 'simple', 'lotus', or 'star' to choose a beautiful pattern."
+        return "These are the sample pictures. Say 'simple', 'lotus', or 'star'."
     if has(text, "free ?hand"):
         state.current_mode = "Draw Freehand"
-        return "Excellent! I've switched to freehand drawing mode. Use the canvas to draw your own unique pattern."
+        return "This is the freehand page. Draw on the canvas."
     if has(text, "generative|new design"):
         state.current_mode = "Generative Design"
-        return "This is my favorite mode! Say 'generate now' for a traditional kolam, one line looping around a grid of dots. You can also change the style, the dots and the complexity."
+        return "Here I make new kolams by rule: one line around a grid of dots. Say 'generate now'. You can also change the dots, the symmetry and the crossings."
     if drawing and has(text, "stop|exit|leave|quit|close|finish|finished|go back|(?:i'm|i am) done"):
         state.current_mode = "Predefined Kolam"
-        return "I've left conversational drawing and switched to predefined Kolam mode. Your drawing is kept; say 'conversational drawing' to return to it."
+        return "I've left conversational drawing and opened the samples. Your drawing is kept; say 'conversational drawing' to return to it."
     if has(text, "conversational|conversation drawing|draw for me"):
         state.current_mode = "Conversational Drawing"
         if state.drawn_objects:
@@ -399,7 +439,7 @@ def _run_command(prompt):
         name = f"{pattern.group(1).title()} Kolam"
         state.current_pattern = name
         state.current_mode = "Predefined Kolam" # only that page shows it
-        return f"Beautiful choice! I've selected the {name} pattern for you."
+        return f"This is the sample {name}."
 
     # ---- Clear and reset ----
     if has(text, "clear|erase|start (?:over|again)|reset (?:the |my )?(?:drawing|canvas)"):
@@ -408,7 +448,7 @@ def _run_command(prompt):
             return "The canvas is cleared. Let's start a new drawing!"
         if state.current_mode == "Draw Freehand":
             state.clear_canvas = True
-            return "Canvas is cleared! You have a fresh start to create something new and beautiful."
+            return "The canvas is clear."
         return "There is no drawing to clear in this mode. To put all settings back to their defaults, say 'reset'."
 
     # ---- Rotation and scale ----
@@ -442,7 +482,7 @@ def _run_command(prompt):
     if has(text, "reset"):
         state.scale = 1.0
         state.rotation = 0
-        state.bg_color = "#FFFFFF"
+        state.bg_color = FLOOR
         state.dot_size = 5
         state.dot_marker = "Circle"
         state.opacity = 1.0
@@ -451,36 +491,35 @@ def _run_command(prompt):
         state.fill_shape = False
         state.show_grid = False
         state.dot_color_style = "Solid Color"
-        state.solid_dot_color = "#000000"
+        state.solid_dot_color = FLOUR
         state.color_gradient = "viridis"
-        state.gen_symmetry = 6
+        state.gen_symmetry = SYMMETRIES[0]
         state.gen_complexity = 3
-        state.gen_style = "traditional"
         state.gen_dots = 5
         state.gen_layout = "diamond"
-        state.gen_variation = 0.1
         state.drawn_objects = []
         state.generated_points = state.generated_kolam = None
         state.kolam_name = state.dedication = ""
-        state.base_points_for_generation = None
         state.clear_canvas = True # takes effect when the freehand page is open
-        return "All done! I've cleared your drawing and reset all your settings back to their defaults. Ready to start fresh!"
+        return "Your drawing, name and design are cleared, and all settings are back to the start."
 
     if has(text, "save|download"):
         if state.current_mode == "Kaleidoscope Draw":
             return "I can't save the file for you, but the drawing tool has a 'Save PNG' button."
-        return "I can't save the file for you, but there are download buttons below your pattern. PNG is always offered, SVG for most patterns, and DXF for dot kolams."
+        return "I can't save the file for you, but there are download buttons below your pattern. PNG is always offered, SVG for most patterns, and for dot kolams a floor guide to print and DXF."
 
     if has(text, "draw|add|create"):
         if drawing:
             return f"I can draw {SHAPE_LIST}, one at a time. What would you like?"
         if has(text, "draw"):
             state.current_mode = "Draw Freehand"
-            return "Excellent! I've switched to freehand drawing mode. Use the canvas to draw your own unique pattern. If you'd like me to draw for you, say 'conversational drawing'."
+            return "This is the freehand page. Draw on the canvas. If you'd like me to draw for you, say 'conversational drawing'."
 
     if drawing:
         return "I didn't quite understand that. Tell me what to draw, for example 'draw a big circle in the center', or say 'help' or 'stop drawing'."
-    return "I didn't quite understand that command. Please say 'help' and I'll tell you what I can do for you."
+    if any(ord(c) > 0x24F and c.isalpha() for c in text):
+        return ENGLISH_ONLY
+    return "I didn't quite understand that. " + FALLBACKS[sum(map(ord, text)) % len(FALLBACKS)]
 
 # ---- Rendering ----
 def _draw_object(img, obj, color, thickness):

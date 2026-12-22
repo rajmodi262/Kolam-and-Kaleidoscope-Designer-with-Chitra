@@ -1,5 +1,7 @@
 """Traditional sikku kolam: closed lines looping around a grid of dots (pulli)."""
+import math
 import random
+import re
 import unicodedata
 from dataclasses import dataclass
 from functools import cached_property
@@ -62,15 +64,27 @@ def node_orbits(dots, size):
 
 
 def put(nodes, orbit, wall):
-    """Set the first node of a group to wall and the other three to match."""
+    """Set the first node of a group to wall and the others to match."""
     for i, node in enumerate(orbit):
-        # a quarter turn lays an upright wall down
-        nodes[node] = wall if wall == CROSS or i % 2 == 0 else (FLAT if wall == UPRIGHT else UPRIGHT)
+        # a quarter turn lays an upright wall down; a half turn and a left-right mirror leave it as it is
+        nodes[node] = wall if wall == CROSS or i % 2 == 0 or len(orbit) < 4 else (FLAT if wall == UPRIGHT else UPRIGHT)
 
 
-def random_nodes(dots, size, density, rng):
-    """Random walls with four-fold symmetry, rearranged until as few loops as possible are left."""
-    orbits, nodes = node_orbits(dots, size), {}
+SYMMETRIES = ("quarter turns", "half turn", "mirror")
+
+
+def node_groups(dots, size, symmetry):
+    """The nodes between dots, in groups that the symmetry moves onto each other."""
+    if symmetry == "quarter turns":
+        return node_orbits(dots, size)
+    inner = {node for orbit in node_orbits(dots, size) for node in orbit}
+    return [list(pair) for pair in sorted({tuple(sorted({(x, y), (2 * size - x, 2 * size - y if symmetry == "half turn" else y)}))
+                                           for x, y in inner})]
+
+
+def random_nodes(dots, size, density, rng, symmetry="quarter turns"):
+    """Random walls with the given symmetry, rearranged until as few loops as possible are left."""
+    orbits, nodes = node_groups(dots, size, symmetry), {}
     for orbit in orbits:
         put(nodes, orbit, rng.choice((UPRIGHT, FLAT)) if rng.random() < density else CROSS)
     count = len(trace(dots, nodes))
@@ -130,7 +144,7 @@ class Kolam:
     @cached_property
     def points(self):
         """line_points followed by a small disc for every dot."""
-        rings = max(3, 15 // self.size)  # dots are bigger on small kolams
+        rings = math.ceil(DOT_RADIUS * 250 / self.size / 1.2) + 1  # close enough that the points melt into a filled dot
         r, a = np.meshgrid(np.linspace(0, DOT_RADIUS, rings), np.linspace(0, 2 * np.pi, 6 * (rings - 1), endpoint=False))
         disc = np.column_stack(((r * np.cos(a)).ravel(), (r * np.sin(a)).ravel()))
         return np.vstack([self.line_points] + [(disc + dot) * 250 / self.size for dot in sorted(self.dots)])
@@ -155,6 +169,13 @@ class Kolam:
     def _ends(self):
         """Twice the middle of the dots, across and down. A grid read from a picture may not be square."""
         return tuple(min(side) + max(side) for side in zip(*self.dots))
+
+    @property
+    def mirrored(self):
+        """As seen in a mirror, or in a photo that a phone has flipped."""
+        wide = self._ends[0]
+        return Kolam(self.size, frozenset((wide - x, y) for x, y in self.dots),
+                     {(wide - x, y): wall for (x, y), wall in self.nodes.items()})
 
     def _unchanged_by(self, move, turns_walls):
         swap = {CROSS: CROSS, UPRIGHT: FLAT, FLAT: UPRIGHT} if turns_walls else {w: w for w in (CROSS, UPRIGHT, FLAT)}
@@ -182,6 +203,24 @@ class Kolam:
         return f"{lines} around {len(self.dots)} dots, with {self.crossings} crossings."
 
     @property
+    def directions(self):
+        """The line in words, one step from dot gap to dot gap, for someone who cannot see the picture."""
+        ways = {(1, 1): "right and down", (1, -1): "right and up", (-1, 1): "left and down", (-1, -1): "left and up"}
+        steps = []
+        for loop in self.loops:
+            for x, y, dx, dy in loop:
+                wall = self.nodes.get((x, y))
+                turn = "cross the line" if wall == CROSS else "bend away" if wall else "turn at the edge"
+                # round the dot: the way out of a node passes the dot on one side
+                steps.append(f"{turn}, then go {ways[dx, dy]}")
+        return steps
+
+    @property
+    def symmetry_group(self):
+        """The name mathematicians use: C for turns only, D when there are mirror lines too."""
+        return f"{'D' if self.mirror_lines else 'C'}{self.rotation_order}"
+
+    @property
     def principles(self):
         """The rules this kolam was designed by, as (name, description)."""
         rows = [sum(y == row for _, y in self.dots) for row in sorted({y for _, y in self.dots})]
@@ -194,13 +233,30 @@ class Kolam:
              (f", with {mirrors} mirror line{'s' if mirrors > 1 else ''}" if mirrors else ", and no mirror lines"))]
 
 
-def generate_sikku_kolam(size=5, layout="diamond", complexity=3, seed=None):
-    """A random Kolam. An odd size always gives one unbroken line in practice; even sizes often leave two."""
+def generate_sikku_kolam(size=5, layout="diamond", complexity=3, seed=None, symmetry="quarter turns"):
+    """A random Kolam, the same again for the same seed. In all our tests an odd size gave one unbroken line. That is not proved.
+
+    symmetry: one of SYMMETRIES. Beyond the smallest grids, one line never has quarter turns and mirror lines together.
+    """
     rng = random.Random(seed)
     dots = dot_grid(size, layout)
-    nodes = min((random_nodes(dots, size, (11 - complexity) / 14, rng) for _ in range(3)),
+    nodes = min((random_nodes(dots, size, (11 - complexity) / 14, rng, symmetry) for _ in range(3)),
                 key=lambda nodes: len(trace(dots, nodes)))
     return Kolam(size, frozenset(dots), nodes)
+
+
+def change_a_little(kolam, rng=random):
+    """The same dots and symmetry with a few nodes changed, still with as few lines, or the kolam itself if there is none."""
+    order, mirrors = kolam.rotation_order, kolam.mirror_lines
+    groups = node_groups(kolam.dots, kolam.size, "quarter turns" if order == 4 else "half turn" if order == 2 else "mirror")
+    for group in rng.sample(groups, len(groups)):
+        for wall in rng.sample((CROSS, UPRIGHT, FLAT), 3):
+            nodes = dict(kolam.nodes)
+            put(nodes, group, wall)
+            new = Kolam(kolam.size, kolam.dots, nodes)
+            if nodes != kolam.nodes and len(new.loops) <= len(kolam.loops) and (new.rotation_order, new.mirror_lines) == (order, mirrors):
+                return new
+    return kolam
 
 
 # ---- Names ----
@@ -213,24 +269,40 @@ CHECK_BITS = 8  # at least this many spare groups are filled from the name itsel
 def clean_name(text):
     """The name as a kolam can hold it: plain Latin letters become capitals."""
     text = unicodedata.normalize("NFC", text.replace("\u2019", "'"))
-    text = " ".join("".join(c for c in text if c not in "\u200b\u200c\u200d\ufeff").split())  # invisible characters
+    # Invisible characters and emoji are left out; letters a kolam cannot hold are kept, so that name_size refuses them
+    text = " ".join("".join(c for c in text if c not in "\u200b\u200c\u200d\ufe0e\ufe0f\ufeff"
+                            and not "\U0001f000" <= c <= "\U0001ffff" and unicodedata.category(c) != "So").split())
     return text.upper() if all(c.isascii() and c.isalpha() or c == " " for c in text) else text
 
 
-def _name_bits(name):
-    """A bit for the alphabet, 5 bits for each of A-Z and space or else 12 per character, and a zero to end."""
-    latin = all("A" <= c <= "Z" or c == " " for c in name)
-    codes = [27 if c == " " else ord(c) - 64 for c in name] if latin else [ord(c) for c in name]
-    width = 5 if latin else 12
-    return [int(not latin)] + [int(bit) for code in codes + [0] for bit in f"{code:0{width}b}"]
+def _name_code(name, block=True):
+    """(bits before the first character, bits per character, codes) for a name.
+
+    0, then 5 bits for each of A-Z and space. Or 1, then 7 bits per character behind a 12-bit number that tells the
+    script: a block of 128 characters, 31 for ASCII. These numbers are control characters, so the older way, 12 bits for
+    every character and nothing in front, is still told apart and read (block=False writes it).
+    """
+    if all("A" <= c <= "Z" or c == " " for c in name):
+        return [0], 5, [27 if c == " " else ord(c) - 64 for c in name]
+    scripts = {ord(c) >> 7 for c in name if c != " "}
+    codes = [127 if c == " " else ord(c) % 128 for c in name]
+    if block and len(scripts) == 1 and 31 not in scripts and 0 not in codes and codes.count(127) == name.count(" "):
+        return [1] + [int(bit) for bit in f"{scripts.pop() or 31:012b}"], 7, codes
+    return [1], 12, [ord(c) for c in name]
 
 
-def name_size(text):
+def _name_bits(name, block=True):
+    """The whole name as bits, with a zero character to end."""
+    start, width, codes = _name_code(name, block)
+    return start + [int(bit) for code in codes + [0] for bit in f"{code:0{width}b}"]
+
+
+def name_size(text, block=True):
     """Dots across needed for a name; None if it is empty, too long or has characters such as emoji."""
     name = clean_name(text)
     if not name or any(ord(c) >= 1 << 12 or not c.isprintable() for c in name):
         return None
-    needed = len(_name_bits(name)) + CHECK_BITS
+    needed = len(_name_bits(name, block)) + CHECK_BITS
     return next((size for size in NAME_SIZES if size * (size - 1) // 2 >= needed), None)
 
 
@@ -258,18 +330,39 @@ def _one_line_walls(dots, nodes, orbit):
     return walls
 
 
-def name_kolam(text):
+def name_kolam(text, block=True):
     """A symmetric one-line Kolam that read_name() turns back into clean_name(text)."""
-    name, size = clean_name(text), name_size(text)
+    name, size = clean_name(text), name_size(text, block)
     if size is None:
         raise ValueError("this name cannot be written as a kolam")
     dots, orbits, nodes = _outline(size)
-    bits = _name_bits(name)
+    bits = _name_bits(name, block)
     spare = len(orbits) - len(bits)
     bits += [int(bit) for bit in f"{random.Random(name).getrandbits(spare):0{spare}b}"]
     for orbit, bit in zip(orbits, bits):
         put(nodes, orbit, _one_line_walls(dots, nodes, orbit)[bit])
     return Kolam(size, frozenset(dots), nodes)
+
+
+# Words a public screen should not print on a card, and names that would make the card look official
+BLOCKED = re.compile(r"(?i)\b(fuck\w*|shit\w*|bitch\w*|bastard|asshole|cunt|whore|slut|rape|nazi|hitler|nigg\w*|faggot|chutiya|madarchod|bhenchod"
+                     r"|bhosdi\w*|randi|gandu|punda|thevidiya|otha|government|govt|ministry|minister|president|police|army|supreme court|aadhaar|rbi|bjp|congress|aiadmk|a?dmk|tmc|cpim?|shiv sena)\b"
+                     # Whole words only where no person is called so: Sarkar and Arasu are names
+                     r"|भारत सरकार|राज्य सरकार|मंत्रालय|मंत्री|पुलिस|आधार कार्ड|इंडिया सरकार|இந்திய அரசு|தமிழ்நாடு அரசு|அரசாங்கம்|அமைச்ச|காவல்துறை|காவல் துறை"
+                     r"|चूतिया|मादरचोद|भोसड|बहनचोद|रंडी|गांडू|हरामी|தேவடியா|புண்டை|ஓத்தா|சுன்னி")
+
+
+def is_allowed_name(text):
+    name = clean_name(text)
+    return not any(BLOCKED.search(n) for n in (name, name.translate(str.maketrans("013457@$", "oieastas"))))
+
+
+def letter_places(text):
+    """(letter, the nodes that hold it) for every letter of a name, to show where each one hides."""
+    name = clean_name(text)
+    orbits = _outline(name_size(name))[1]
+    start, width, _ = _name_code(name)
+    return [(c, [node for orbit in orbits[len(start) + i * width:][:width] for node in orbit]) for i, c in enumerate(name)]
 
 
 def read_name(kolam):
@@ -279,18 +372,28 @@ def read_name(kolam):
     dots, orbits, nodes = _outline(kolam.size)
     bits = ""
     for orbit in orbits:
-        walls, wall = _one_line_walls(dots, nodes, orbit), kolam.nodes[orbit[0]]
-        if wall not in walls:
-            return None
+        walls = _one_line_walls(dots, nodes, orbit)
+        # The four nodes of a group say the same, so they outvote a spot that was drawn or read wrongly
+        votes = []
+        for wall in walls:
+            turned = {}
+            put(turned, orbit, wall)
+            votes.append(sum(kolam.nodes[node] == turned[node] for node in orbit))
+        wall = walls[votes.index(max(votes))]
         bits += str(walls.index(wall))
         put(nodes, orbit, wall)
-    width, name = (12 if bits[0] == "1" else 5), ""
-    for start in range(1, len(bits) - width + 1, width):
-        code = int(bits[start:start + width], 2)
+    start, width, script = (1, 5, 0) if bits[0] == "0" else (1, 12, 0)
+    if width == 12 and 0 < int(bits[1:13], 2) < 32:
+        start, width, script = 13, 7, int(bits[1:13], 2) % 31
+    name = ""
+    for at in range(start, len(bits) - width + 1, width):
+        code = int(bits[at:at + width], 2)
         if code == 0:
             break
-        name += chr(code) if width == 12 else " " if code == 27 else chr(code + 64)
+        name += chr(code) if width == 12 else " " if code == 2 ** width - 1 or (width, code) == (5, 27) else chr(code + (64 if width == 5 else script * 128))
     # Writing the name again also checks the spare groups and the symmetry
-    if name_size(name) == kolam.size and name_kolam(name).nodes == kolam.nodes:
-        return name
-    return None
+    if name_size(name, width != 12) != kolam.size or name_kolam(name, width != 12).nodes != nodes:
+        return None
+    # Any other kolam also votes for something, but then most of its nodes disagree
+    same = sum(kolam.nodes[node] == wall for node, wall in nodes.items())
+    return name if same >= 0.85 * len(nodes) else None

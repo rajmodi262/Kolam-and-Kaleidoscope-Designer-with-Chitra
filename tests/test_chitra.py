@@ -29,10 +29,10 @@ class State(dict):
 @pytest.fixture
 def state(monkeypatch):
     s = State(current_mode="Predefined Kolam", current_pattern="Simple Kolam", scale=1.0, rotation=0,
-              bg_color="#FFFFFF", dot_size=5, dot_marker="Circle", opacity=1.0, horizontal_mirror=False, vertical_mirror=False,
-              fill_shape=False, show_grid=False, dot_color_style="Solid Color", solid_dot_color="#000000",
-              drawn_objects=[], generated_points=None, base_points_for_generation=None, gen_symmetry=6,
-              gen_complexity=3, gen_style="traditional", gen_dots=5, gen_layout="diamond", gen_variation=0.1, voice_feedback=True)
+              bg_color=chitra.FLOOR, dot_size=5, dot_marker="Circle", opacity=1.0, horizontal_mirror=False, vertical_mirror=False,
+              fill_shape=False, show_grid=False, dot_color_style="Solid Color", solid_dot_color=chitra.FLOUR,
+              drawn_objects=[], generated_points=None, generated_kolam=None, gen_symmetry="quarter turns",
+              gen_complexity=3, gen_dots=5, gen_layout="diamond", voice_feedback=True)
     monkeypatch.setattr(chitra.st, "session_state", s)
     return s
 
@@ -91,14 +91,15 @@ COMMANDS = [
     ("mirror vertical", "vertical_mirror", True),
     ("show grid", "show_grid", True),
     ("can you turn on the grid", "show_grid", True),
-    ("set symmetry to 8", "gen_symmetry", 8),
-    ("increase complexity", "gen_complexity", 4),
-    ("decrease complexity", "gen_complexity", 2),
+    ("mirror symmetry", "gen_symmetry", "mirror"),
+    ("half turn symmetry please", "gen_symmetry", "half turn"),
+    ("give it 2-fold symmetry", "gen_symmetry", "half turn"),
+    ("increase complexity", "gen_complexity", 5),
+    ("fewer crossings", "gen_complexity", 1),
+    ("more crossings", "gen_complexity", 5),
     ("set complexity to 8", "gen_complexity", 8),
-    ("use a spiky style", "gen_style", "spiky"),
-    ("loopy style", "gen_style", "loopy"),
-    ("generate a floral design", "gen_style", "floral"),
-    ("floral style", "gen_style", "floral"),
+    ("draw a kolam", "trigger_generation", True),
+    ("hi Chitra, please draw me a new kolam", "trigger_generation", True),
     ("generate now", "trigger_generation", True),
     ("analyze", "trigger_analysis", True),
     ("analyse this pattern please", "trigger_analysis", True),
@@ -114,7 +115,7 @@ def test_command(state, command, key, expected):
     assert "didn't quite" not in reply
     # Only the setting asked for may change; a pattern or a generation also opens its page
     allowed = {key, "pending_speech"}
-    if "generate" in command:
+    if key == "trigger_generation":
         allowed |= {"trigger_generation", "current_mode"}
     if key in ("current_pattern", "trigger_generation"):
         allowed.add("current_mode")
@@ -178,7 +179,6 @@ def test_relative_commands_repeat(state):
     ("scale -1", "scale", 0.5, 3.0), ("turn right", "rotation", 0, 360), ("turn left", "rotation", 0, 360),
     ("rotate -90", "rotation", 0, 360), ("rotate 1000", "rotation", 0, 360), ("dot size 900", "dot_size", 1, 50),
     ("dot size 0", "dot_size", 1, 50), ("bigger dots", "dot_size", 1, 50), ("smaller dots", "dot_size", 1, 50),
-    ("symmetry 100", "gen_symmetry", 2, 16), ("symmetry 1", "gen_symmetry", 2, 16),
     ("more complexity", "gen_complexity", 1, 10), ("less complexity", "gen_complexity", 1, 10)])
 def test_values_stay_in_slider_range(state, command, key, low, high):
     kind = type(state[key])
@@ -191,7 +191,9 @@ def test_values_stay_in_slider_range(state, command, key, low, high):
 # ---- Words inside other words, and replies that must be true ----
 @pytest.mark.parametrize("command", ["please restart", "start", "what a starry night", "make the dots on", "mirror",
                                      "background", "rotate", "change the style", "undo", "clear", "start again",
-                                     "draw a circle", "draw a red star", "save", "hello", ""])
+                                     "draw a circle", "draw a red star", "save", "hello", "", "don't make it bigger", "do not clear it",
+                                     "what is a kolam", "how are you?", "are you an AI?", "who made this", "वणक्कम", "வணக்கம்", "what is rangoli",
+                                     "what is your name", "is this free?", "can men draw kolam", "draw a peacock", "change it a little", "thank you"])
 def test_changes_nothing(state, command):
     before = dict(state)
     reply = say(command)
@@ -208,7 +210,8 @@ def test_clear_and_undo_replies_are_honest(state):
 
 
 def test_analysis_is_not_promised_where_impossible(state):
-    for mode in ("Generative Design", DRAW):
+    state.kolam_name = ""
+    for mode in ("Name Kolam", DRAW):
         state.current_mode = mode
         say("analyze")
         assert "trigger_analysis" not in state
@@ -225,8 +228,8 @@ def test_reset_restores_everything(state):
     defaults = dict(state)
     state.update(scale=2.0, rotation=90, bg_color="#FF0000", dot_size=20, dot_marker="Star", opacity=0.5, horizontal_mirror=True,
                  vertical_mirror=True, fill_shape=True, show_grid=True, dot_color_style="Color Gradient",
-                 solid_dot_color="#123456", drawn_objects=[1], generated_points=1, base_points_for_generation=1,
-                 gen_symmetry=9, gen_complexity=9, gen_style="spiky", gen_dots=9, gen_layout="square", gen_variation=0.5)
+                 solid_dot_color="#123456", drawn_objects=[1], generated_points=1,
+                 gen_symmetry="mirror", gen_complexity=9, gen_dots=9, gen_layout="square")
     say("reset")
     assert {k: state[k] for k in defaults} == defaults
 
@@ -449,3 +452,35 @@ def test_kolam_stays_visible_on_a_new_background(state, before, command, after):
     reply = say(command)
     assert state.solid_dot_color == after
     assert ("stands out" in reply) == (before != after)
+
+
+def test_questions_are_answered_and_greetings_do_not_hide_commands(state):
+    assert "rice flour" in say("what is a kolam?") and "not an AI" in say("are you a robot?")
+    assert "BrainChain" in say("who made this?") and "Vanakkam" in say("namaste")
+    say("hi, show the grid")
+    assert state.show_grid is True
+
+
+def test_official_names_are_refused(state):
+    assert "won't" in say("my name is Government of India")
+    assert "kolam_name" not in state
+
+
+def test_voice_can_be_switched_off_for_everyone(state, page, monkeypatch):
+    monkeypatch.setattr(chitra, "VOICE", False)
+    monkeypatch.setattr(chitra, "_synthesize", lambda text: pytest.fail("must not speak"))
+    say("show grid")
+    chitra.play_pending_audio()
+    assert page["info"]
+
+
+def test_small_changes_need_a_kolam(state):
+    assert "first" in say("change it a little") and "trigger_change" not in state
+    state.update(current_mode="Generative Design", generated_kolam=object())
+    say("change it a little")
+    assert state.trigger_change
+
+
+@pytest.mark.parametrize("question", ["Why is a kolam drawn every day?", "why is it erased", "why do they make it again each morning"])
+def test_why_every_day_is_answered(state, question):
+    assert "every morning" in say(question)

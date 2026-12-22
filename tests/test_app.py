@@ -40,6 +40,14 @@ def spoken(monkeypatch):
     return said
 
 
+@pytest.fixture
+def shown(monkeypatch):
+    """Collects the points of every pattern that is drawn."""
+    drawn, draw = [], kolam_core.draw_kolam_static
+    monkeypatch.setattr(kolam_core, "draw_kolam_static", lambda points, **kw: drawn.append(points) or draw(points, **kw))
+    return drawn
+
+
 def open_app(**state):
     at = AppTest.from_file(str(APP_DIR / "kolam.py"), default_timeout=60)
     for key, value in {"current_mode": "Predefined Kolam", **state}.items():
@@ -97,45 +105,52 @@ def test_chat_cannot_push_scale_out_of_range():
 
 
 def test_generative_design_visited_directly():
-    at = open_app(current_mode="Generative Design", current_pattern="Simple Kolam", gen_style="loopy")
-    widget(at.button, "✨ Generate New Design").click().run()
+    at = open_app(current_mode="Generative Design", gen_symmetry="mirror")
+    assert at.session_state.generated_kolam.symmetry_group[0] == "D"  # one kolam is there from the start
+    first, number = at.session_state.generated_kolam, at.session_state.gen_seed
+    widget(at.button, "Generate New Design").click().run()
     assert not at.exception and not at.warning
-    assert at.session_state.generated_points is not None
+    assert at.session_state.gen_seed != number
+    widget(at.number_input, "Design number").set_value(number).run()
+    assert at.session_state.generated_kolam.nodes == first.nodes  # the same number, the same kolam
+    widget(at.button, "Change it a little").click().run()
+    assert at.session_state.generated_kolam.nodes != first.nodes and len(at.session_state.generated_kolam.loops) == 1
+    assert widget(at.number_input, "Design number").value == number
 
 
 @pytest.mark.parametrize("leave", [
     lambda at: widget(at.radio, "Kolam Source").set_value("Predefined Kolam").run(),
     lambda at: say(at, "predefined")], ids=["radio", "chat"])
 def test_generated_design_survives_leaving(leave):
-    at = open_app(chitra_activated=True, current_mode="Generative Design", current_pattern="Simple Kolam", gen_style="loopy")
-    widget(at.slider, "Symmetry Order").set_value(9).run()
+    at = open_app(chitra_activated=True, current_mode="Generative Design", gen_symmetry="mirror")
+    widget(at.slider, "Dots Across").set_value(9).run()
     say(at, "generate now")
     generated = at.session_state.generated_points
     assert generated is not None
     leave(at)
-    assert not has_heading(at, "Your Generated Creation")
+    assert not has_heading(at, "The kolam")
     widget(at.radio, "Kolam Source").set_value("Generative Design").run()
-    assert widget(at.slider, "Symmetry Order").value == 9
-    assert has_heading(at, "Your Generated Creation")
+    assert widget(at.slider, "Dots Across").value == 9
+    assert has_heading(at, "The kolam")
     assert at.session_state.generated_points is generated
 
 
 def test_analysis_stays_until_the_pattern_changes(spoken):
     at = open_app(chitra_activated=True)
-    widget(at.button, "🔍 Analyze Kolam").click().run()
+    widget(at.button, "Analyze Kolam").click().run()
     assert has_heading(at, "Pattern Analysis")
     said = len(spoken)
     widget(at.checkbox, "Show Grid").check().run()
     assert not at.exception
     assert has_heading(at, "Pattern Analysis")
     assert len(spoken) == said
-    widget(at.selectbox, "Choose a Kolam Pattern").set_value("Lotus Kolam").run()
+    widget(at.selectbox, "Choose a sample").set_value("Lotus Kolam").run()
     assert not has_heading(at, "Pattern Analysis")
 
 
 def test_command_for_another_mode_does_not_fire_later():
     at = say(open_app(chitra_activated=True, current_mode="Upload Image"), "analyze")
-    assert has_heading(at, "Upload Your Kolam")
+    assert has_heading(at, "Read a kolam from a picture")
     widget(at.radio, "Kolam Source").set_value("Predefined Kolam").run()
     assert not has_heading(at, "Pattern Analysis")
 
@@ -145,17 +160,17 @@ def test_upload_is_announced_once_and_bad_file_is_reported(spoken):
     cv2.circle(img, (100, 100), 60, (0, 0, 0), 5)
     at = open_app(chitra_activated=True, current_mode="Upload Image")
     at.file_uploader[0].set_value(("k.png", cv2.imencode(".png", img)[1].tobytes(), "image/png")).run()
-    assert not at.exception and at.success
+    assert not at.exception and "separate round dots" in at.warning[0].value
     widget(at.checkbox, "Show Grid").check().run()
-    assert sum("processed your uploaded image" in s for s in spoken) == 1
+    assert sum("only traced its outline" in s for s in spoken) == 1
 
     at.file_uploader[0].set_value(("bad.png", b"not an image", "image/png")).run()
     assert not at.exception and at.error
     widget(at.checkbox, "Show Grid").uncheck().run()
-    assert sum("trouble processing" in s for s in spoken) == 1
+    assert sum("trouble opening" in s for s in spoken) == 1
 
 
-def test_freehand_strokes_stay_separate_and_canvas_can_be_cleared(monkeypatch):
+def test_freehand_strokes_stay_separate_and_canvas_can_be_cleared(monkeypatch, shown):
     def stroke(left, top, angle=0):  # a straight 200 px stroke, as the canvas reports it
         return {"type": "Path", "left": left, "top": top, "angle": angle, "scaleX": 1, "scaleY": 1,
                 "flipX": False, "flipY": False,
@@ -168,9 +183,9 @@ def test_freehand_strokes_stay_separate_and_canvas_can_be_cleared(monkeypatch):
     open_app()  # the canvas package can only be imported inside a running app
     monkeypatch.setattr(sys.modules["streamlit_drawable_canvas"], "st_canvas", fake_canvas)
 
-    at = open_app(current_mode="Draw Freehand")  # the glow option is on by default
-    assert has_heading(at, "Glow Effect Preview") and has_heading(at, "Your Kolam Creation")
-    points = at.session_state.base_points_for_generation
+    at = open_app(current_mode="Draw Freehand")
+    assert has_heading(at, "The outline")
+    points = shown[-1]
     flat = points[points[:, 0] < 300]
     assert set(np.round(flat[:, 1])) == {50, 400}  # nothing drawn between the strokes
     assert flat[:, 0].min() == pytest.approx(50) and flat[:, 0].max() == pytest.approx(250)
@@ -185,20 +200,20 @@ def test_freehand_strokes_stay_separate_and_canvas_can_be_cleared(monkeypatch):
 def test_traditional_kolam_by_voice(spoken):
     at = say(open_app(chitra_activated=True), "7 dots across")
     say(at, "generate now")
-    assert has_heading(at, "Your Generated Creation")
+    assert has_heading(at, "The kolam")
     assert any("One unbroken line loops around 25 dots" in m.value for m in at.markdown)
     assert "One unbroken line loops around 25 dots" in spoken[-1]
     assert widget(at.slider, "Dots Across").value == 7
 
 
-def test_kaleidoscope_art_reaches_analysis_and_generation(monkeypatch):
+def test_kaleidoscope_art_reaches_analysis(monkeypatch, shown):
     img = np.full((700, 700, 3), 255, np.uint8)
     cv2.circle(img, (350, 350), 200, (0, 0, 0), 5)
     url = "data:image/png;base64," + base64.b64encode(cv2.imencode(".png", img)[1]).decode()
     monkeypatch.setattr("streamlit.components.v1.declare_component", lambda *a, **k: lambda **k: url)
     at = say(open_app(chitra_activated=True, current_mode="Kaleidoscope Draw"), "analyze")
-    assert has_heading(at, "Your Kolam Creation") and has_heading(at, "Pattern Analysis")
-    points = at.session_state.base_points_for_generation
+    assert has_heading(at, "The outline") and has_heading(at, "Pattern Analysis")
+    points = shown[-1]
     assert np.allclose(np.linalg.norm(points - 350, axis=1), 200, atol=4)
 
 
@@ -210,21 +225,12 @@ def test_empty_kaleidoscope_is_reported(monkeypatch):
 
 
 def test_generated_kolam_can_be_analyzed(spoken):
-    at = say(open_app(chitra_activated=True, current_mode="Generative Design"), "analyze")
-    assert "generate now" in spoken[-1] and not has_heading(at, "Pattern Analysis")
-    say(at, "generate now")
+    at = say(open_app(chitra_activated=True, current_mode="Generative Design"), "generate now")
     say(at, "analyze")
     assert has_heading(at, "Pattern Analysis")
     kolam = at.session_state.generated_kolam
     assert any(f"Crossings: {kolam.crossings}" in m.value for m in at.markdown)
-    assert f"with {kolam.crossings} crossings and lovely 4-fold symmetry." in spoken[-1]
-
-
-def test_generated_loopy_design_can_be_analyzed():
-    at = open_app(current_mode="Generative Design", gen_style="loopy", gen_complexity=1)
-    widget(at.button, "✨ Generate New Design").click().run()
-    widget(at.button, "🔍 Analyze Kolam").click().run()
-    assert not at.exception and has_heading(at, "Pattern Analysis")
+    assert "It looks the same 4 times in one full turn." in spoken[-1]
 
 
 def test_upload_survives_leaving_and_can_be_removed():
@@ -234,10 +240,10 @@ def test_upload_survives_leaving_and_can_be_removed():
     at.file_uploader[0].set_value(("k.png", cv2.imencode(".png", img)[1].tobytes(), "image/png")).run()
     widget(at.radio, "Kolam Source").set_value("Predefined Kolam").run()
     widget(at.radio, "Kolam Source").set_value("Upload Image").run()
-    assert has_heading(at, "Your Kolam Creation")
+    assert has_heading(at, "The outline")
     assert any("k.png" in c.value for c in at.caption)
     widget(at.button, "Remove image").click().run()
-    assert not at.exception and not has_heading(at, "Your Kolam Creation")
+    assert not at.exception and not has_heading(at, "The outline")
 
 
 def test_freehand_drawing_survives_leaving_but_not_a_reset(monkeypatch):
@@ -256,11 +262,11 @@ def test_freehand_drawing_survives_leaving_but_not_a_reset(monkeypatch):
     say(at, "lotus")
     reported[0] = None  # a canvas that has not loaded yet
     say(at, "freehand")
-    assert initial[-1] == drawing and has_heading(at, "Your Kolam Creation")
+    assert initial[-1] == drawing and has_heading(at, "The outline")
     say(at, "lotus")
     say(at, "reset")
     say(at, "freehand")
-    assert initial[-1] is None and not has_heading(at, "Your Kolam Creation")
+    assert initial[-1] is None and not has_heading(at, "The outline")
 
 
 def test_kaleidoscope_kolam_survives_leaving(monkeypatch):
@@ -272,11 +278,12 @@ def test_kaleidoscope_kolam_survives_leaving(monkeypatch):
     value[0] = None  # the component starts again when the page comes back
     widget(at.radio, "Kolam Source").set_value("Predefined Kolam").run()
     widget(at.radio, "Kolam Source").set_value("Kaleidoscope Draw").run()
-    assert has_heading(at, "Your Kolam Creation")
+    assert has_heading(at, "The outline")
 
 
-def name_picture(name):
+def name_picture(name, mirrored=False):
     kolam = sikku.name_kolam(name)
+    kolam = kolam.mirrored if mirrored else kolam
     png = BytesIO()
     kolam_core.draw_kolam_static(kolam.points, dot_size=5).savefig(png, format="png", dpi=150)
     return png.getvalue()
@@ -302,11 +309,31 @@ def test_name_kolam_is_shown_played_analyzed_and_kept(spoken):
 
 def test_name_that_does_not_fit_is_reported():
     at = open_app(current_mode="Name Kolam")
-    widget(at.text_input, "Name").set_value("Raj 🎉").run()
+    widget(at.text_input, "Name").set_value("z" * 40).run()
     assert not at.exception and any("does not fit" in w.value for w in at.warning)
+    widget(at.text_input, "Name").set_value("Ministry of Culture").run()
+    assert not at.exception and any("not put that on a card" in w.value for w in at.warning)
+    widget(at.text_input, "Name").set_value("Raj 🎉").run()  # without the emoji
+    assert not at.exception and not at.warning and [t.value for t in at.text] == ["RAJ"]
 
 
-@pytest.mark.parametrize("data, found", [(name_picture("கோலம்"), "கோலம்"), ((APP_DIR / "star kolam.jpg").read_bytes(), None)])
+def test_sample_picture_is_recreated():
+    at = open_app(current_mode="Upload Image")
+    widget(at.button, "Try it with our sample picture").click().run()
+    assert not at.exception and len(at.session_state.uploaded_kolam.dots) == 13
+    widget(at.button, "Remove image").click().run()
+    assert not at.exception and at.session_state.uploaded_kolam is None
+
+
+def test_every_name_letter_has_its_own_places():
+    for name in ("RAJ", "கோலம்"):
+        kolam, places = sikku.name_kolam(name), sikku.letter_places(name)
+        assert "".join(letter for letter, _ in places) == name
+        everywhere = [tuple(node) for _, nodes in places for node in nodes]
+        assert len(everywhere) == len(set(everywhere)) and set(everywhere) <= set(kolam.nodes)
+
+
+@pytest.mark.parametrize("data, found", [(name_picture("கோலம்"), "கோலம்"), (name_picture("RAJ", mirrored=True), "RAJ"), ((APP_DIR / "star kolam.jpg").read_bytes(), None)])
 def test_name_is_read_from_a_picture(data, found):
     at = open_app(current_mode="Name Kolam")
     at.file_uploader[0].set_value(("k.png", data, "image/png")).run()
@@ -333,14 +360,14 @@ def test_uploaded_dot_kolam_is_recreated(spoken):
     say(at, "analyze")
     assert has_heading(at, "Pattern Analysis")
     widget(at.radio, "Show").set_value("Outline of the picture").run()
-    assert not at.exception and has_heading(at, "Your Kolam Creation")
+    assert not at.exception and has_heading(at, "The outline")
 
 
 def test_every_pattern_choice_counts():
     at = open_app()
     for name in ("Lotus Kolam", "Star Kolam", "Simple Kolam", "Star Kolam"):
-        widget(at.selectbox, "Choose a Kolam Pattern").set_value(name).run()
-        assert widget(at.selectbox, "Choose a Kolam Pattern").value == at.session_state.current_pattern == name
+        widget(at.selectbox, "Choose a sample").set_value(name).run()
+        assert widget(at.selectbox, "Choose a sample").value == at.session_state.current_pattern == name
 
 
 def test_visitors_start_with_the_story():
@@ -405,12 +432,15 @@ def test_name_is_read_from_a_card():
     at.file_uploader[0].set_value(("card.jpg", cv2.imencode(".jpg", card)[1].tobytes(), "image/jpeg")).run()
     assert not at.exception
     assert [t.value for t in at.text] == ["RAJ"]
+    tall = cv2.copyMakeBorder(card, 285, 285, 0, 0, cv2.BORDER_CONSTANT, value=(38, 59, 110))
+    at.file_uploader[0].set_value(("tall.png", cv2.imencode(".png", tall)[1].tobytes(), "image/png")).run()
+    assert [t.value for t in at.text] == ["RAJ"]
 
 
 def test_dedication_is_printed_on_the_card_until_reset():
     at = open_app(chitra_activated=True, current_mode="Name Kolam", kolam_name="Raj")
     next(i for i in at.text_input if i.key == "dedication").set_value(" Paati ").run()
     card = lambda: json.loads(next(c.proto.json_args for c in at.get("component_instance") if "name_player" in c.proto.id))["card"]
-    assert card()["name"] == "Raj" and card()["dedication"] == "Paati"
+    assert card()["name"] == "RAJ" and card()["dedication"] == "Paati"
     say(at, "reset")
     assert at.session_state.dedication == ""

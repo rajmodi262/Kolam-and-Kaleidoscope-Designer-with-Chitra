@@ -4,35 +4,46 @@
     <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Watch and draw a kolam</title>
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
-        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; text-align: center; background: #6E3B26; color: #FFF8EC; border-radius: 12px; padding: 12px; }
-        svg { display: block; width: 100%; max-width: 520px; margin: 0 auto; border-radius: 10px; }
-        svg.tracing { touch-action: none; cursor: crosshair; }
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; text-align: center; background: #6E3B26; color: #FFF8EC; border-radius: 12px; padding: 10px 12px 12px; }
+        svg { display: block; width: 100%; max-width: 430px; margin: 0 auto; border-radius: 10px; }
+        /* Only while drawing: a finger on the kolam must still scroll the page at other times, and beside it always */
+        svg.tracing { touch-action: none; cursor: crosshair; max-width: min(430px, 88%); }
         path, polyline { fill: none; stroke: #FFF8EC; stroke-width: .16; stroke-linecap: round; stroke-linejoin: round; }
         .guide { opacity: .3; }
+        .mine { stroke: #FFC94D; }
+        .start { fill: none; stroke: #FFC94D; stroke-width: .08; animation: pulse 1.2s ease-in-out infinite alternate; }
+        .letter { fill: #FFC94D; opacity: .85; }
         .ant { fill: #2A120A; }
-        .hidden { display: none; }
+        .hidden { display: none !important; }
         circle { fill: #FFF8EC; }
         .play circle { animation: drop .4s backwards; }
         /* 1.2 and not 1: browsers measure curves this small a little short */
         .play path { stroke-dasharray: 1.2; animation: line linear backwards; }
         @keyframes drop { from { opacity: 0; } }
         @keyframes line { from { stroke-dashoffset: 1.2; } to { stroke-dashoffset: 0; } }
+        @keyframes pulse { to { stroke-width: .2; } }
         /* Room for two lines, or the page would move under the finger */
-        #status { min-height: 3em; display: grid; place-items: center; margin: 6px 0; font-size: 16px; }
-        button { font: inherit; background: #FFF8EC; color: #4A2415; border: none; border-radius: 10px; padding: 11px 16px; margin: 4px; cursor: pointer; }
+        #status { min-height: 2.9em; display: grid; place-items: center; margin: 2px 0 6px; font-size: 17px; line-height: 1.35; }
+        button { font: inherit; font-size: 15px; background: #FFF8EC; color: #4A2415; border: none; border-radius: 10px; padding: 11px 14px; margin: 8px 3px 0; cursor: pointer; }
+        button.quiet { background: #8A5238; color: #FFF8EC; }
         button:focus-visible { outline: 3px solid #FFC94D; outline-offset: 2px; }
         canvas { display: block; width: 100%; max-width: 320px; margin: 14px auto 4px; border-radius: 10px; }
+        @media (prefers-reduced-motion: reduce) { .start { animation: none; } }
     </style>
 </head>
 <body>
-    <svg id="floor" role="img" preserveAspectRatio="xMidYMid meet"></svg>
     <p id="status" role="status"></p>
-    <button id="watch">▶ Watch again</button><button id="trace">✋ Draw it yourself</button>
-    <div id="cardArea" class="hidden"><canvas id="card" width="1080" height="1350" role="img"></canvas><button id="save">💾 Save this card</button></div>
+    <svg id="floor" role="img" preserveAspectRatio="xMidYMid meet"></svg>
+    <div>
+        <button id="trace">Draw it yourself</button><button id="dots" class="quiet">Only the dots</button><button id="watch" class="quiet">Watch again</button><button id="letters" class="quiet">Show my letters</button>
+        <button id="next" class="quiet">Draw the next bit for me</button><button id="undo" class="quiet">Undo</button>
+        <button id="pause" class="quiet">Pause</button><button id="skip" class="quiet">Skip to the end</button><button id="sound" class="quiet" aria-pressed="false">Sound: off</button>
+    </div>
+    <div id="cardArea" class="hidden"><canvas id="card" width="1080" height="1350" role="img"></canvas><button id="save">Save the card</button><button id="film" class="quiet">Save as a video</button><button id="share" class="quiet">Share</button></div>
     <script>
         const $ = id => document.getElementById(id), floor = $('floor'), NS = 'http://www.w3.org/2000/svg';
         const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-        let data, shown, samples = [], last = null, stroke = null, timer;
+        let data, shown, samples = [], strokes = [], last = null, began = 0, audio = null, round = 0;
 
         function add(tag, attributes) {
             const e = document.createElementNS(NS, tag);
@@ -40,71 +51,106 @@
             return floor.appendChild(e);
         }
         function say(text) { $('status').textContent = text; resize(); }
-        function scene(dotDelay) {
-            clearTimeout(timer); samples = []; last = stroke = null;
-            floor.replaceChildren(); document.body.getAnimations().forEach(a => a.cancel());
-            if (data.living) sky();
-            data.dots.forEach(([x, y], i) => add('circle', {cx: x, cy: y, r: .17}).style.animationDelay = i * dotDelay + 's');
-            return data.paths.map(d => add('path', {d, pathLength: 1}));
+        function buttons(...visible) {
+            for (const id of ['trace', 'dots', 'watch', 'letters', 'next', 'undo', 'pause', 'skip', 'sound'])
+                $(id).classList.toggle('hidden', !visible.includes(id));
+            $('pause').textContent = 'Pause'; resize();
         }
-        function finished() { return data.summary; }
+        const run = (e, frames, start, seconds, more) => e.animate(frames, {delay: start * 1000, duration: seconds * 1000, fill: 'both', ...more});
+        // A timer that stops with everything else when the visitor presses Pause
+        const later = (seconds, act) => run(document.body, {}, 0, seconds, {fill: 'none'}).onfinish = act;
+        function scene(dotDelay, paths = data.paths) {
+            samples = []; strokes = []; last = null;
+            document.getAnimations().forEach(a => { a.onfinish = null; a.cancel(); });
+            floor.replaceChildren(); floor.classList.remove('tracing', 'play');
+            if (data.living) sky();
+            data.dots.forEach(([x, y], i) => add('circle', {cx: x, cy: y, r: .17, class: 'dot'}).style.animationDelay = i * dotDelay + 's');
+            return paths.map(d => add('path', {d, pathLength: 1}));
+        }
 
-        // ---- A day in the life of a kolam: lamp, dots, line, sunrise, ants and birds, and gone by evening ----
+        // Off until asked for. Plucked notes of raga Mohanam
+        function note(step, at = 0) {
+            if (!audio) return;
+            const t = audio.currentTime + at, o = audio.createOscillator(), g = audio.createGain();
+            o.type = 'triangle'; o.frequency.value = 220 * 2 ** ([0, 2, 4, 7, 9, 12, 14, 16, 19][step % 9] / 12);
+            g.gain.setValueAtTime(.0001, t); g.gain.linearRampToValueAtTime(.18, t + .01); g.gain.exponentialRampToValueAtTime(.0001, t + 1.1);
+            o.connect(g).connect(audio.destination); o.start(t); o.stop(t + 1.2);
+        }
+        $('sound').onclick = () => {
+            if (audio) { audio.close(); audio = null; } else { audio = new AudioContext(); note(0); note(3, .15); }
+            $('sound').textContent = `Sound: ${audio ? 'on' : 'off'}`; $('sound').setAttribute('aria-pressed', !!audio);
+        };
+        $('pause').onclick = () => {
+            const pause = $('pause').textContent === 'Pause';
+            document.getAnimations().forEach(a => pause ? a.pause() : a.playState === 'paused' && a.play());
+            $('pause').textContent = pause ? 'Go on' : 'Pause';
+        };
+
+        // ---- A day in the life of a kolam: lamp, dots, line, sunrise, ants and birds, and a new one the next morning ----
         const pick = (low, high) => low + Math.random() * (high - low);
         function sky() {
             const w = 2 * data.size + 1.2;
             floor.insertAdjacentHTML('beforeend', `
                 <defs>
                     <linearGradient id="day" x2="0" y2="1"><stop stop-color="#F6C177"/><stop offset="1" stop-color="#EE8A5B"/></linearGradient>
-                    <linearGradient id="dark" x2="0" y2="1"><stop stop-color="#0E1030"/><stop offset="1" stop-color="#3A2348"/></linearGradient>
+                    <linearGradient id="dark" x2="0" y2="1"><stop stop-color="#1B1D4A"/><stop offset="1" stop-color="#5A3456"/></linearGradient>
                     <radialGradient id="glow"><stop stop-color="#FFC94D" stop-opacity=".75"/><stop offset="1" stop-color="#FFC94D" stop-opacity="0"/></radialGradient>
-                    <clipPath id="air"><rect x="-.6" y="-3.6" width="${w}" height="2.7"/></clipPath>
+                    <clipPath id="air"><rect x="-.6" y="-3" width="${w}" height="2.1"/></clipPath>
                 </defs>
                 <g clip-path="url(#air)">
-                    <rect x="-.6" y="-3.6" width="${w}" height="2.7" fill="url(#day)"/>
-                    <rect class="night" x="-.6" y="-3.6" width="${w}" height="2.7" fill="url(#dark)" opacity="0"/>
-                    <circle class="sun" cx="${data.size}" cy="-1.9" r=".8" style="fill:#FFF1C2"/>
+                    <rect x="-.6" y="-3" width="${w}" height="2.1" fill="url(#day)"/>
+                    <rect class="night" x="-.6" y="-3" width="${w}" height="2.1" fill="url(#dark)" opacity="0"/>
+                    <circle class="sun" cx="${data.size}" cy="-1.6" r=".7" style="fill:#FFF1C2"/>
                 </g>
                 ${[.5, 2 * data.size - .5].map(x => `<g class="lamp" transform="translate(${x} ${2 * data.size - .5})">
                     <circle class="glow" r="1.1" style="fill:url(#glow)" opacity="0"/>
                     <path d="M-.45 0H.45Q.3 .4 0 .4T-.45 0Z" style="fill:#D98B3A;stroke:none"/>
                     <path d="M0 -.5Q.2 -.15 0 0Q-.2 -.15 0 -.5Z" style="fill:#FFC94D;stroke:none"/></g>`).join('')}`);
         }
+        const END = 'By evening it is gone. The next morning there is a new one.';
+        function ending() {
+            scene(0, data.others[round++ % data.others.length]);
+            say(END); buttons('watch', 'sound');
+        }
         function live() {
-            const [path] = scene(0), all = selector => [...floor.querySelectorAll(selector)];
-            floor.classList.remove('tracing', 'play');
-            const dots = all(':scope > circle'), S = 2 * data.size;
-            if (still) return say('Drawn before sunrise, eaten by ants and birds, gone by evening. Tomorrow, she will draw it again.');
-            const run = (e, frames, start, seconds, more) => e.animate(frames, {delay: start * 1000, duration: seconds * 1000, fill: 'both', ...more});
-            run(document.body, {backgroundColor: ['#21131C', '#6E3B26']}, 7, 9);
-            all('.night').forEach(e => run(e, {opacity: [1, 0]}, 7, 9));
-            all('.sun').forEach(e => run(e, {transform: ['translateY(3px)', 'none']}, 8, 9, {easing: 'ease-out'}));
-            all('.glow').forEach(e => { run(e, {opacity: [0, 1]}, 0, 2); run(e, {opacity: [1, 0]}, 12, 4, {fill: 'forwards'}); });
-            dots.forEach((e, i) => run(e, {opacity: [0, 1]}, 3 + i * .15, .4));
+            // Each telling draws another kolam
+            const today = round % data.others.length, [path] = scene(0, data.others[today]), all = selector => [...floor.querySelectorAll(selector)];
+            const dots = all('.dot'), S = 2 * data.size;
+            if (still) return ending();
+            buttons('pause', 'skip', 'sound');
+            run(document.body, {backgroundColor: ['#3B2430', '#6E3B26']}, 3, 7);
+            all('.night').forEach(e => run(e, {opacity: [1, 0]}, 3, 7));
+            all('.sun').forEach(e => run(e, {transform: ['translateY(3px)', 'none']}, 4, 7, {easing: 'ease-out'}));
+            all('.glow').forEach(e => { run(e, {opacity: [.6, 1]}, 0, 1); run(e, {opacity: [1, 0]}, 8, 3, {fill: 'forwards'}); });
+            dots.forEach((e, i) => run(e, {opacity: [0, 1]}, .6 + i * .12, .4).onfinish = () => note(i));
             path.style.strokeDasharray = 1.2;
-            run(path, {strokeDashoffset: [1.2, 0]}, 6, 8);
+            run(path, {strokeDashoffset: [1.2, 0]}, 3.2, 6);
 
             const story = [
-                [0, 'Before sunrise, she lights a lamp and sweeps the ground.'],
-                [3, 'First the dots, called pulli.'],
-                [6, 'Then one line loops around them, without a break.'],
-                [14.5, 'The kolam welcomes the new day.'],
-                [17.5, 'Ants and birds come to eat the rice flour.', feast],
-                [29, 'By evening it is gone. Tomorrow, she will draw it again.', dusk],
+                [0, 'Before sunrise, on a swept floor: first the dots, called pulli.'],
+                [3.2, 'Then one line of rice flour loops around every dot and comes back to its start.'],
+                [9.5, 'The kolam welcomes the day, and everyone who comes to the door.'],
+                [12, 'Ants and birds come for the rice flour.', feast],
+                [21, END, dusk],
             ];
             (function tell(i) {
                 const [at, text, act] = story[i];
                 say(text);
                 if (act) act();
-                if (story[i + 1]) timer = setTimeout(tell, (story[i + 1][0] - at) * 1000, i + 1);
+                if (story[i + 1]) later(story[i + 1][0] - at, () => tell(i + 1));
             })(0);
 
             function dusk() {
-                const later = {fill: 'forwards'};
-                run(document.body, {backgroundColor: ['#6E3B26', '#3A2024']}, 0, 4, later);
-                all('.night').forEach(e => run(e, {opacity: [0, .8]}, 0, 4, later));
-                all('.sun').forEach(e => run(e, {transform: ['none', 'translateY(3px)']}, 0, 4, later));
-                all('.glow').forEach(e => run(e, {opacity: [0, 1]}, 2, 2, later));
+                const on = {fill: 'forwards'};
+                round++;
+                run(document.body, {backgroundColor: ['#6E3B26', '#3B2430', '#6E3B26']}, 0, 5, on);
+                all('.night').forEach(e => run(e, {opacity: [0, 1, 0]}, 0, 5, on));
+                dots.forEach((e, i) => run(e, {opacity: [.1, 1]}, 2 + i * .05, .5, on));
+                for (const d of data.others[round % data.others.length]) {
+                    const next = add('path', {d, pathLength: 1});
+                    next.style.strokeDasharray = 1.2;
+                    run(next, {strokeDashoffset: [1.2, 0]}, 2.6, 4).onfinish = () => { [0, 2, 3, 5].forEach((n, i) => note(n, i * .12)); buttons('watch', 'sound'); };
+                }
             }
             function feast() {
                 // The line falls into crumbs that vanish one by one
@@ -113,17 +159,17 @@
                 for (let i = 0; i < n; i++) {
                     const points = [0, .5, 1].map(k => { const q = path.getPointAtLength(length * (i + k) / n); return [q.x, q.y]; });
                     crumbs.push(points[1]);
-                    run(add('polyline', {points: points.join(' ')}), {opacity: [1, .05]}, pick(1.5, 10), 1.2);
+                    run(add('polyline', {points: points.join(' ')}), {opacity: [1, 0]}, pick(1, 7.5), 1.2);
                 }
                 path.remove();
-                dots.forEach(e => run(e, {opacity: [1, .1]}, pick(4, 10), 1.5, {fill: 'forwards'}));
+                dots.forEach(e => run(e, {opacity: [1, .1]}, pick(3, 7), 1.5, {fill: 'forwards'}));
                 for (let i = 0; i < 16; i++) {
                     // Straight in over a crumb, a pause to eat, and on to the other side
                     const [x, y] = crumbs[Math.floor(Math.random() * n)], angle = pick(0, 2 * Math.PI), far = 1.5 * S;
                     const spot = k => `translate(${x + k * far * Math.cos(angle)}px, ${y + k * far * Math.sin(angle)}px) rotate(${angle}rad)`;
                     const ant = add('g', {class: 'ant'});
                     ant.innerHTML = '<ellipse cx="-.14" rx=".12" ry=".08"/><ellipse rx=".06" ry=".05"/><ellipse cx=".12" rx=".07" ry=".06"/><path d="M-.05 -.15L.05 .15M.05 -.15L-.05 .15" style="stroke:#2A120A;stroke-width:.02"/>';
-                    run(ant, [{transform: spot(-1)}, {transform: spot(0), offset: .4}, {transform: spot(0), offset: .6}, {transform: spot(1)}], pick(0, 3), 8);
+                    run(ant, [{transform: spot(-1)}, {transform: spot(0), offset: .4}, {transform: spot(0), offset: .6}, {transform: spot(1)}], pick(0, 2), 6.5);
                 }
                 floor.append(floor.querySelector('[clip-path]'));  // ants pass under the sky
                 [[S * .3, S * .62, 1], [S * .72, S * .4, -1]].forEach(([x, y, side], i) => {
@@ -131,104 +177,207 @@
                     bird.innerHTML = '<path d="M-1.1 -.25L-.4 -.1Q0 -.6 .45 -.45Q.55 -.75 .85 -.65L1.1 -.5L.85 -.42Q.8 .25 .1 .3Q-.4 .3 -.6 0Z" style="fill:#C9A27E;stroke:none"/><circle cx=".76" cy="-.52" r=".05" style="fill:#2A120A"/><path d="M.05 .3V.55M.25 .3V.55" style="stroke:#2A120A;stroke-width:.05"/>';
                     const away = -side * S;
                     run(bird, [at(away, -S, 0), {...at(0, 0), offset: .2}, {...at(0, 0, 35), offset: .3}, {...at(0, 0), offset: .4}, {...at(side * .6, 0), offset: .5},
-                               {...at(side * .6, 0, 35), offset: .6}, {...at(side * .6, 0), offset: .75}, at(-away, -S)], 1 + i * 1.5, 8);
+                               {...at(side * .6, 0, 35), offset: .6}, {...at(side * .6, 0), offset: .75}, at(-away, -S)], .5 + i, 7);
                 });
             }
         }
 
+        const after = () => buttons('trace', 'dots', 'watch', data.letters ? 'letters' : 'sound');
         function watch() {
             if (data.living) return live();
-            const gap = Math.min(.25, 3 / data.dots.length), paths = scene(gap);
-            floor.classList.remove('tracing');
-            if (still) return say(finished());
-            floor.classList.remove('play'); void floor.getBoundingClientRect(); floor.classList.add('play');
-            const start = data.dots.length * gap + .5, seconds = Math.min(16, 3 + data.dots.length * .35);
+            const gap = Math.min(.2, 2 / data.dots.length), paths = scene(gap);
+            if (still) { after(); return say(data.summary); }
+            void floor.getBoundingClientRect(); floor.classList.add('play');
+            const start = data.dots.length * gap + .4, seconds = Math.min(12, 2.5 + data.dots.length * .3);
             paths.forEach(p => { p.style.animationDelay = start + 's'; p.style.animationDuration = seconds + 's'; });
+            data.dots.slice(0, 12).forEach((_, i) => note(i, i * gap));
             say('First the dots, called pulli. Then one line loops around them.');
-            timer = setTimeout(() => say(finished()), (start + seconds) * 1000);
+            after();
+            later(start + seconds, () => say(data.summary));
         }
-        function trace() {
-            const paths = scene(0);
-            floor.classList.remove('play'); floor.classList.add('tracing');
-            for (const p of paths) {
-                p.classList.add('guide');
+
+        // ---- Drawing it yourself ----
+        function trace(guide) {
+            for (const p of scene(0)) {
+                p.classList.add(guide ? 'guide' : 'hidden');
                 p.removeAttribute('pathLength');
                 const length = p.getTotalLength(), n = Math.ceil(length / .15);
-                for (let i = 0; i < n; i++) { const q = p.getPointAtLength(length * i / n); samples.push({x: q.x, y: q.y, done: false}); }
+                for (let i = 0; i < n; i++) { const q = p.getPointAtLength(length * i / n); samples.push({x: q.x, y: q.y}); }
             }
-            say('Follow the faint line with your finger or mouse. Start anywhere.');
+            if (guide) add('circle', {cx: samples[0].x, cy: samples[0].y, r: .35, class: 'start'});
+            floor.classList.add('tracing');
+            buttons('next', 'undo', 'watch'); began = 0;
+            say(guide ? 'Follow the faint line with a finger or the mouse. The gold ring is a good place to start.' : 'Only the dots now. Loop one line around them from memory. Stuck? Press "Draw the next bit for me".');
         }
-        function place(e) { const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(floor.getScreenCTM().inverse()); return [p.x, p.y]; }
-        // Marks the parts of the line near the stretch from a to b, as a quick finger skips far between events
-        function cover(a, b) {
-            const dx = b[0] - a[0], dy = b[1] - a[1], square = dx * dx + dy * dy || 1;
+        const place = e => { const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(floor.getScreenCTM().inverse()); return [p.x, p.y]; };
+        const show = s => s.line.setAttribute('points', s.points.join(' '));
+        function begin(point, helped = false) {
+            const s = {points: [point], line: add('polyline', {class: 'mine'}), helped};
+            strokes.push(s); show(s); return s;
+        }
+        // Every stroke as points a short step apart, as a quick finger skips far between events
+        function dense(s) {
+            const out = [s.points[0]];
+            for (const [x, y] of s.points.slice(1)) {
+                const [a, b] = out[out.length - 1], far = Math.hypot(x - a, y - b);
+                if (far < .12) continue;  // a shaking hand should not make the line longer
+                for (let k = 1, n = Math.ceil(far / .2); k <= n; k++) out.push([a + (x - a) * k / n, b + (y - b) * k / n]);
+            }
+            return out;
+        }
+        function score() {
+            const drawn = strokes.map(dense), near = (p, reach) => samples.some(s => Math.hypot(s.x - p[0], s.y - p[1]) < reach);
+            const own = drawn.filter((_, i) => !strokes[i].helped).flat();
+            return {
+                on: own.length ? own.filter(p => near(p, .4)).length / own.length : 1,  // drawn with the button or the keyboard alone
+                // How often the same way was drawn over: filling the whole floor is not drawing a kolam
+                over: drawn.flat().length * .2 / (samples.length * .15),
+                helped: strokes.some(s => s.helped),
+            };
+        }
+        // Marks the parts of the line near the last stretch of a stroke
+        function cover({points}) {
+            const b = points[points.length - 1], a = points[points.length - 2] || b, dx = b[0] - a[0], dy = b[1] - a[1], square = dx * dx + dy * dy || 1;
             for (const s of samples) {
                 const t = Math.max(0, Math.min(1, ((s.x - a[0]) * dx + (s.y - a[1]) * dy) / square));
                 if (Math.hypot(a[0] + t * dx - s.x, a[1] + t * dy - s.y) < .45) s.done = true;
             }
+        }
+        function check(finished) {
             const part = samples.filter(s => s.done).length / samples.length;
             if (part < .97) return $('status').textContent = `${Math.floor(part * 100)}% of the line drawn`;
-            scene(0); floor.classList.remove('tracing');
-            say('🎉 You drew a kolam! ' + finished());
+            if (!finished) return;  // let the hand come to rest first
+            const {on, over, helped} = score();
+            if (on < .75 || over > 1.8) return say('Every dot is covered, but much of your line is away from the kolam. Press Undo, go slowly, and follow one line.');
+            floor.classList.remove('tracing');
+            floor.querySelector('.start')?.remove();
+            floor.querySelectorAll('path').forEach(p => p.setAttribute('class', 'guide'));
+            navigator.vibrate?.(80); [0, 2, 3, 5, 7].forEach((n, i) => note(n, i * .12));
+            const percent = Math.round(on * 100), count = strokes.length;
+            say((helped ? 'You finished it together with the app. ' : `You drew a kolam! ${percent}% of your line is on the path, in ${count} ${count === 1 ? 'stroke' : 'strokes'} and ${Math.round((Date.now() - began) / 1000)} seconds. Can a friend do it faster? `) + 'The gold line is your own hand.');
+            samples = [];
+            after();
+            if (data.card?.mine) { drawCard(); $('cardArea').classList.remove('hidden'); resize(); }
         }
         floor.onpointerdown = e => {
             if (!samples.length || !e.isPrimary || e.button) return;
-            floor.setPointerCapture(e.pointerId); last = place(e); stroke = add('polyline', {points: last}); cover(last, last);
+            began ||= Date.now(); floor.setPointerCapture(e.pointerId); last = begin(place(e)); cover(last); check();
         };
         floor.onpointermove = e => {
             if (!last || !e.isPrimary) return;
-            const p = place(e), from = last; last = p; stroke.setAttribute('points', stroke.getAttribute('points') + ' ' + p); cover(from, p);
+            last.points.push(place(e)); show(last); cover(last); check();
         };
-        floor.onpointerup = floor.onpointercancel = e => { if (e.isPrimary) last = null; };
+        floor.onpointerup = floor.onpointercancel = e => { if (e.isPrimary && last) { last = null; check(true); } };
+        $('undo').onclick = () => {
+            strokes.pop()?.line.remove();
+            samples.forEach(s => s.done = false);
+            for (const {points} of strokes) for (let i = 1; i <= points.length; i++) cover({points: points.slice(Math.max(0, i - 2), i)});
+            check();
+        };
+        // Also the way to draw with a keyboard or a switch
+        $('next').onclick = () => {
+            const from = Math.max(0, samples.findIndex(s => !s.done)), bit = samples.slice(Math.max(0, from - 1), from + Math.ceil(samples.length / 16));
+            const s = begin([bit[0].x, bit[0].y], true);
+            s.points = bit.map(q => [q.x, q.y]); show(s); bit.forEach(q => q.done = true); check(true);
+        };
 
-        // Drawn here and not on the server: the browser has fonts for every Indian script
-        function drawCard() {
-            const c = $('card'), x = c.getContext('2d'), W = c.width, {name, dedication, link, qr} = data.card;
+        $('letters').onclick = () => {
+            scene(0); buttons('trace', 'watch', 'letters');
+            data.letters.forEach(([letter, nodes], i) => later(i * 2.2 + .01, () => {
+                floor.querySelectorAll('.letter').forEach(e => e.remove());
+                nodes.forEach(([x, y]) => floor.prepend(add('circle', {cx: x, cy: y, r: .55, class: 'letter'})));
+                note(i);
+                say(`"${letter}" is hidden in these ${nodes.length} crossings and bends, the same in all four quarters.`);
+            }));
+        };
+
+        // ---- Card. Drawn here and not on the server: the browser has fonts for every Indian script ----
+        // part: how much of the line is there, for the video
+        function drawCard(part = 1) {
+            const c = $('card'), x = c.getContext('2d'), W = 1080, {name, title, dedication, link, qr, mine, paper, tall} = data.card;
             const font = (size, weight = '') => x.font = `${weight} ${size}px 'Segoe UI', 'Noto Sans', 'Noto Sans Tamil', 'Noto Sans Devanagari', sans-serif`;
-            c.setAttribute('aria-label', `Card with the kolam of ${name}` + (dedication ? `, for ${dedication}` : ''));
-            x.setTransform(1, 0, 0, 1, 0, 0);
-            x.fillStyle = '#6E3B26'; x.fillRect(0, 0, W, c.height);
+            c.height = tall ? 1920 : 1350;
+            c.setAttribute('aria-label', `Card with ${mine ? 'the kolam you drew' : title === name ? `the kolam of ${name}` : 'a kolam that hides a name'}` + (dedication ? `, for ${dedication}` : ''));
+            x.fillStyle = paper; x.fillRect(0, 0, W, c.height);
+            x.translate(0, (c.height - 1350) / 2);
             x.fillStyle = x.strokeStyle = '#FFF8EC'; x.textAlign = 'center';
             function fit(text, size, weight, y) {
                 font(size, weight);
                 while (x.measureText(text).width > W - 120 && size > 20) font(size -= 2, weight);
                 x.fillText(text, W / 2, y, W - 120);
             }
-            fit(name, dedication ? 72 : 92, 'bold', dedication ? 86 : 130);
+            fit(title, dedication ? 72 : 92, 'bold', dedication ? 86 : 130);
             if (dedication) fit(`For ${dedication}`, 34, 'italic', 138);  // name_in_image looks for the kolam below 150
             x.save();
             const room = 800, unit = room / (2 * data.size);
             x.translate((W - room) / 2, 180); x.scale(unit, unit); x.lineWidth = .16; x.lineCap = x.lineJoin = 'round';
-            for (const d of data.paths) x.stroke(new Path2D(d));
+            if (part < 1) { const length = Math.max(...lengths()); x.setLineDash([length * part, length]); }
+            if (mine) for (const s of strokes) { x.beginPath(); s.points.forEach(([a, b], i) => i ? x.lineTo(a, b) : x.moveTo(a, b)); x.stroke(); }
+            else for (const d of data.paths) x.stroke(new Path2D(d));
             for (const [a, b] of data.dots) { x.beginPath(); x.arc(a, b, .17, 0, 7); x.fill(); }
             x.restore();
             x.textAlign = 'left';
-            font(36, 'bold'); x.fillText('My name as a kolam, in one unbroken line', 60, 1070);
-            font(30);
-            ['Kolam is drawn at the doorstep, at dawn and dusk,', 'by women across South India, who learn it', 'from their elders.'].forEach((t, i) => x.fillText(t, 60, 1130 + 42 * i));
-            font(30, 'bold'); x.fillText(link.replace('https://', ''), 60, 1290);
-            const box = 210, cell = box / qr.length;
-            x.fillStyle = '#fff'; x.fillRect(W - 60 - box, 1100, box, box);
+            font(36, 'bold'); x.fillText(mine ? 'Drawn by hand, around every dot' : 'A name as a kolam, in one unbroken line', 60, 1070);
+            font(28);
+            ['Rice flour at the door, gone by evening.', mine ? 'Draw yours, or turn a name into one:' : 'Upload this card here to read it, or make yours:'].forEach((t, i) => x.fillText(t, 60, 1140 + 44 * i));
+            font(30, 'bold'); x.fillText(link.replace('https://', ''), 60, 1256);
+            font(22); x.fillText('Student prototype by Team BrainChain. Not an official document.', 60, 1304);
+            const box = 190, cell = box / qr.length;
+            x.fillStyle = '#fff'; x.fillRect(W - 60 - box, 1090, box, box);
             x.fillStyle = '#000';
-            qr.forEach((row, j) => [...row].forEach((bit, i) => { if (bit === '1') x.fillRect(W - 60 - box + i * cell, 1100 + j * cell, cell + .5, cell + .5); }));
+            qr.forEach((row, j) => [...row].forEach((bit, i) => { if (bit === '1') x.fillRect(W - 60 - box + i * cell, 1090 + j * cell, cell + .5, cell + .5); }));
         }
-        $('save').onclick = () => { const a = document.createElement('a'); a.download = 'my_kolam_card.png'; a.href = $('card').toDataURL(); a.click(); };
-        $('watch').onclick = watch; $('trace').onclick = trace;
+        let measured;
+        const lengths = () => measured ||= data.card.mine ? strokes.map(s => s.points.reduce((sum, p, i) => i ? sum + Math.hypot(p[0] - s.points[i - 1][0], p[1] - s.points[i - 1][1]) : 0, 0))
+            : data.paths.map(d => { const p = document.createElementNS(NS, 'path'); p.setAttribute('d', d); return p.getTotalLength(); });
+        // Ten seconds: the line is drawn, then the finished card rests
+        $('film').onclick = () => {
+            // H.264 first: phones and chat apps may refuse other kinds inside an MP4
+            const kind = ['video/mp4;codecs=avc1.640028', 'video/webm', 'video/mp4'].find(k => MediaRecorder.isTypeSupported(k)), parts = [], button = $('film');
+            const recorder = new MediaRecorder($('card').captureStream(30), {mimeType: kind, videoBitsPerSecond: 5e6}), start = performance.now();
+            measured = null; button.disabled = true;
+            recorder.ondataavailable = e => parts.push(e.data);
+            recorder.onstop = () => {
+                const a = document.createElement('a'); a.download = fileName().replace('.png', kind.startsWith('video/mp4') ? '.mp4' : '.webm');
+                a.href = URL.createObjectURL(new Blob(parts, {type: kind})); a.click();
+                setTimeout(() => URL.revokeObjectURL(a.href), 60000); button.disabled = false; button.textContent = 'Save as a video';
+            };
+            recorder.start();
+            (function frame() {
+                const seconds = (performance.now() - start) / 1000;
+                drawCard(Math.min(1, .001 + seconds / 7));
+                button.textContent = `Recording, ${Math.max(0, Math.ceil(10 - seconds))} s`;
+                seconds < 10 ? requestAnimationFrame(frame) : recorder.stop();
+            })();
+        };
+        $('film').classList.toggle('hidden', !window.MediaRecorder || !$('card').captureStream);
+        const fileName = () => data.card.mine ? 'my_first_kolam.png' : data.card.title !== data.card.name ? 'kolam_card.png' : `kolam_card_${data.card.name.replace(/[\\/:*?"<>|\s]+/g, '_')}.png`;
+        const save = () => { const a = document.createElement('a'); a.download = fileName(); a.href = $('card').toDataURL(); a.click(); };
+        $('save').onclick = save;
+        $('share').onclick = () => $('card').toBlob(async blob => {
+            try { await navigator.share({files: [new File([blob], fileName(), {type: 'image/png'})]}); }
+            catch (error) { if (error.name !== 'AbortError') save(); }  // some browsers do not let a page inside a page share
+        });
+        $('share').classList.toggle('hidden', !navigator.share);
+        $('watch').onclick = watch; $('trace').onclick = () => trace(true); $('dots').onclick = () => trace(false); $('skip').onclick = ending;
 
         // Streamlit component protocol: announce ourselves, receive the kolam, set the height
         function send(type, more) { window.parent.postMessage({isStreamlitMessage: true, type: 'streamlit:' + type, ...more}, '*'); }
         function resize() { send('setFrameHeight', {height: document.body.offsetHeight}); }
         window.addEventListener('message', e => {
             if (e.data.type !== 'streamlit:render' || JSON.stringify(e.data.args) === shown) return;
+            const before = data;
             shown = JSON.stringify(e.data.args); data = e.data.args;
-            const above = data.living ? 3 : 0;  // room for the sky
+            $('cardArea').classList.toggle('hidden', !data.card || !!data.card.mine);
+            if (data.card && !data.card.mine) drawCard();
+            if (before && JSON.stringify(before.paths) === JSON.stringify(data.paths)) return resize();  // only the card changed
+            const above = data.living ? 2.4 : 0;  // room for the sky
             floor.setAttribute('viewBox', `-.6 ${-.6 - above} ${2 * data.size + 1.2} ${2 * data.size + 1.2 + above}`);
             floor.setAttribute('aria-label', data.summary);
-            $('cardArea').classList.toggle('hidden', !data.card);
-            if (data.card) drawCard();
             if (!data.living) return watch();
+            floor.style.maxWidth = Math.min(430, screen.availHeight * .45) + 'px';  // a small laptop should show all of it
             // Lower on the page the story would be over before the visitor gets there
-            scene(0); resize();
+            scene(0, data.others[0]); buttons('sound'); say('A day in the life of a kolam'); resize();
             new IntersectionObserver((seen, me) => { if (seen.some(s => s.isIntersecting)) { me.disconnect(); live(); } }, {threshold: .4}).observe(floor);
         });
         new ResizeObserver(resize).observe(document.body);
