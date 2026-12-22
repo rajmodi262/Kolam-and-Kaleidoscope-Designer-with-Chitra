@@ -27,7 +27,18 @@ pip install -r requirements.txt
 streamlit run kolam.py
 ```
 
-Tests: `python -m pytest tests`
+Tests: `python -m pytest tests` (493 pass)
+
+## How it works inside
+
+```mermaid
+flowchart LR
+  N["A name"] --> B["Bits"] --> G["Grid of crossings"]
+  P["Photo"] --> R["Find dots and line"] --> G
+  F["Your drawing"] --> D["Picture"]
+  G --> K["One closed line"] --> D & M["Melody"]
+  K --> Q["Read the name back"]
+```
 
 ## Limits
 
@@ -35,4 +46,4 @@ Tests: `python -m pytest tests`
 - The voice helper needs the internet.
 - It was not yet tested with blind users.
 
-Every mode is explained in the [full guide](docs/FULL_GUIDE.md).
+More: [full guide](docs/FULL_GUIDE.md), [the method](docs/method.md), [what it cannot do](docs/limits.md), [file format](docs/format.md).
