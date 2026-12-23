@@ -42,7 +42,7 @@ These are published sources. **Nobody named here has seen, checked or approved t
 |---|---|
 | Describing a kolam by its crossings and bends | A generator with a choice of symmetry that shows its rule in plain words |
 | Counting lines, symmetry of dot kolams | Reading a dot kolam from a picture, and saying where it is unsure |
-| Putting data in a kolam | A name in any Indian script as **one** symmetric line, read back from a picture |
+| Putting data in a kolam | A name in most Indian scripts as **one** symmetric line, read back from a picture |
 | Kolam generators and drawing apps | Story, tracing, name, floor guide and test numbers in one free app |
 
 **Others who make kolam tools.** We found these by web search in December 2026. We know them from the search results and have not run them.
